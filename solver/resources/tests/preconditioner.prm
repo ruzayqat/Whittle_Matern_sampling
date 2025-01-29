@@ -1,0 +1,63 @@
+# Listing of Parameters
+# ---------------------
+set Power of the integral fractional Laplacian = 0.7
+set deal.II verbose level                      = 1
+
+
+subsection Integral Fractional Laplacian Settings
+  set Iterative solver max iteration = 1000
+  set Iterative solver tolerance     = 5e-07
+end
+
+
+subsection Interior Exterior Problem Settings
+  # The BEM kernel will be rescaled if the reaction coefficent is above this
+  # number.
+  set Coefficient threshold          = 40
+  set Iterative solver max iteration = 50000
+  set Iterative solver tolerance     = 1e-07
+
+  # To solve the system directly or iteratively.
+  set Solver type                    = iterative
+end
+
+
+subsection Quadrature Settings
+  # Quadrature order for the nonsingular integral on each cell
+  set Cell quadrature order                         = 4
+
+  # Quadrature type for the nonsingular integral on each cell
+  set Cell quadrature type                          = gauss
+
+  # Quadrature spacing for the sinc approximation of the integral fractioal
+  # Laplacian.
+  set Integral fractioanl Laplacian sinc spacing    = 0.2
+
+  # Quadrature order for the singular integral on each cell
+  set Singular quadrature order                     = 5
+
+  # Quadrature spacing for the sinc approximation of the inverse of the
+  # spectral fractioal Laplacian.
+  set Spectral fractioanl Laplacian sinc spacing    = 0.2
+
+  # Quadrature type for the approximation of the inverse of the spectral
+  # fractioal Laplacian.
+  set Spectral fractional Laplacian quadrature type = sinc
+end
+
+
+subsection Spectral Fractional Operator Settings
+  set Sub-problem iterative solver max iteration = 5000
+  set Sub-problem iterative solver tolerance     = 1e-13
+  # To solve the sub system directly or iteratively.
+  set Sub-problem solver type                    = direct
+end
+
+
+subsection Triangulation settings
+  set Boundary mapping degree        = 1
+  set Number of global refinements   = 1
+  set Set spherical manifold for all = true
+end
+
+

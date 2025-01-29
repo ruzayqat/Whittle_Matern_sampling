@@ -1,0 +1,662 @@
+#include "FractionalVO/dealii_utilities.h"
+
+#include <deal.II/base/exceptions.h>
+#include <deal.II/base/numbers.h>
+
+#include <deal.II/dofs/dof_tools.h>
+
+#include <deal.II/grid/grid_generator.h>
+#include <deal.II/grid/grid_in.h>
+#include <deal.II/grid/grid_out.h>
+#include <deal.II/grid/grid_tools.h>
+#include <deal.II/grid/manifold_lib.h>
+
+#include <fstream>
+
+
+namespace dealii
+{
+  namespace GridTools
+  {
+    template <int dim>
+    unsigned int
+    get_local_index(
+      const typename Triangulation<dim>::active_cell_iterator &cell,
+      const unsigned int                                       vertex_index)
+    {
+      unsigned int local_index = numbers::invalid_unsigned_int;
+      for (unsigned int i : cell->vertex_indices())
+        if (vertex_index == cell->vertex_index(i))
+          local_index = i;
+      return local_index;
+    }
+
+
+    template <int dim>
+    std::vector<std::set<types::global_dof_index>>
+    get_level_two_patch_dof_indices(const DoFHandler<dim> &dh)
+    {
+      std::vector<std::set<typename DoFHandler<dim>::active_cell_iterator>>
+                         vertex_to_cell_map(dh.n_dofs());
+      const unsigned int n_dofs_per_cell = dh.get_fe().dofs_per_cell;
+      std::vector<types::global_dof_index> local_indices(n_dofs_per_cell);
+
+      for (const auto &cell : dh.active_cell_iterators())
+        {
+          cell->get_dof_indices(local_indices);
+          for (unsigned int i = 0; i < n_dofs_per_cell; ++i)
+            vertex_to_cell_map[local_indices[i]].insert(cell);
+        }
+      std::vector<std::set<unsigned int>> patch_index(dh.n_dofs());
+      for (unsigned int i = 0; i < dh.n_dofs(); ++i)
+        {
+          auto patch_cell_iterators = vertex_to_cell_map[i];
+          for (const auto cell : patch_cell_iterators)
+            {
+              cell->get_dof_indices(local_indices);
+              for (unsigned int v : cell->vertex_indices())
+                patch_index[i].insert(local_indices[v]);
+            }
+        }
+
+      std::vector<std::set<types::global_dof_index>> patch_2_dof_index(
+        dh.n_dofs());
+      for (unsigned int i = 0; i < dh.n_dofs(); ++i)
+        {
+          auto patch_indices = patch_index[i];
+          for (const auto patch_ind : patch_indices)
+            {
+              auto patch_patch_indices = patch_index[patch_ind];
+              patch_2_dof_index[i].insert(patch_patch_indices.begin(),
+                                          patch_patch_indices.end());
+            }
+        }
+      return patch_2_dof_index;
+    }
+
+    template <int dim>
+    std::vector<std::vector<types::global_dof_index>>
+    get_level_two_patch_dof_indices(const DoFHandler<dim> &dh,
+                                    const IndexSet &locally_relevant_dofs)
+    {
+      IndexSet           locally_owned_dofs = dh.locally_owned_dofs();
+      const unsigned int n_relevant_dofs = locally_relevant_dofs.n_elements();
+      // const unsigned int n_owned_dofs    = locally_owned_dofs.n_elements();
+
+      std::vector<std::set<typename DoFHandler<dim>::active_cell_iterator>>
+                                           level_one_patch(n_relevant_dofs);
+      std::vector<types::global_dof_index> local_indices;
+
+      for (const auto &cell : dh.active_cell_iterators())
+        if (cell->is_locally_owned() || cell->is_ghost())
+          {
+            const unsigned int n_dofs_per_cell = dh.get_fe().dofs_per_cell;
+            local_indices.resize(n_dofs_per_cell);
+            cell->get_dof_indices(local_indices);
+            for (unsigned int i = 0; i < n_dofs_per_cell; ++i)
+              level_one_patch[locally_relevant_dofs.index_within_set(
+                                local_indices[i])]
+                .insert(cell);
+          }
+      std::vector<std::set<typename DoFHandler<dim>::active_cell_iterator>>
+        level_two_patch(n_relevant_dofs);
+      for (unsigned int i = 0; i < n_relevant_dofs; ++i)
+        {
+          auto patch_cell_iterators = level_one_patch[i];
+          for (const auto cell : patch_cell_iterators)
+            {
+              const unsigned int n_dofs_per_cell = dh.get_fe().dofs_per_cell;
+              local_indices.resize(n_dofs_per_cell);
+              cell->get_dof_indices(local_indices);
+              for (unsigned int v = 0; v < n_dofs_per_cell; ++v)
+                {
+                  const unsigned int relevant_ind =
+                    locally_relevant_dofs.index_within_set(local_indices[v]);
+                  if (relevant_ind < n_relevant_dofs)
+                    {
+                      auto patch_patch = level_one_patch[relevant_ind];
+                      level_two_patch[i].insert(patch_patch.begin(),
+                                                patch_patch.end());
+                    }
+                }
+            }
+        }
+
+      std::vector<std::vector<types::global_dof_index>> level_two_indices(
+        n_relevant_dofs);
+      for (unsigned int i = 0; i < n_relevant_dofs; ++i)
+        {
+          std::vector<typename DoFHandler<dim, dim>::active_cell_iterator>
+            patch_vector(level_two_patch[i].begin(), level_two_patch[i].end());
+          level_two_indices[i] =
+            DoFTools::get_dofs_on_patch<dim, dim>(patch_vector);
+        }
+
+      return level_two_indices;
+    }
+
+
+
+    template <int dim>
+    std::vector<std::set<types::global_dof_index>>
+    get_level_two_patch_dof_indices(
+      const DoFHandler<dim> &dh,
+      const std::vector<
+        std::set<typename DoFHandler<dim>::active_cell_iterator>>
+        &vertex_to_cell_map)
+    {
+      const unsigned int n_dofs_per_cell = dh.get_fe().dofs_per_cell;
+      std::vector<types::global_dof_index> local_indices(n_dofs_per_cell);
+
+      std::vector<std::set<unsigned int>> patch_index(dh.n_dofs());
+      for (unsigned int i = 0; i < dh.n_dofs(); ++i)
+        {
+          auto patch_cell_iterators = vertex_to_cell_map[i];
+          for (const auto cell : patch_cell_iterators)
+            {
+              cell->get_dof_indices(local_indices);
+              for (unsigned int v : cell->vertex_indices())
+                patch_index[i].insert(local_indices[v]);
+            }
+        }
+
+      std::vector<std::set<types::global_dof_index>> patch_2_dof_index(
+        dh.n_dofs());
+      for (unsigned int i = 0; i < dh.n_dofs(); ++i)
+        {
+          auto patch_indices = patch_index[i];
+          for (const auto patch_ind : patch_indices)
+            {
+              auto patch_patch_indices = patch_index[patch_ind];
+              patch_2_dof_index[i].insert(patch_patch_indices.begin(),
+                                          patch_patch_indices.end());
+            }
+        }
+      return patch_2_dof_index;
+    }
+
+
+    template <int dim>
+    void
+    get_level_one_patch(
+      const typename DoFHandler<dim>::active_cell_iterator &cell,
+      const std::vector<
+        std::set<typename DoFHandler<dim>::active_cell_iterator>>
+        &vertex_to_cell_map,
+      std::set<typename DoFHandler<dim>::active_cell_iterator>
+        &level_one_patch_iterators)
+    {
+      const unsigned int                   n_dofs_per_cell = dim + 1;
+      std::vector<types::global_dof_index> dof_indices(n_dofs_per_cell);
+      cell->get_dof_indices(dof_indices);
+
+      for (unsigned int i = 0; i < n_dofs_per_cell; ++i)
+        {
+          level_one_patch_iterators.insert(
+            vertex_to_cell_map[dof_indices[i]].begin(),
+            vertex_to_cell_map[dof_indices[i]].end());
+        }
+    }
+
+
+    template <int dim>
+    std::set<typename DoFHandler<dim>::active_cell_iterator>
+    get_level_three_patch(
+      const typename DoFHandler<dim>::active_cell_iterator &cell,
+      const std::vector<
+        std::set<typename DoFHandler<dim>::active_cell_iterator>>
+                                                           &vertex_to_cell_map,
+      const std::vector<std::set<types::global_dof_index>> &patch_2_dof_index)
+    {
+      std::set<typename DoFHandler<dim>::active_cell_iterator>
+        level_three_patch_iterators;
+
+      const unsigned int n_dofs_per_cell =
+        cell->get_dof_handler().get_fe().dofs_per_cell;
+      std::vector<types::global_dof_index> dof_indices(n_dofs_per_cell);
+      cell->get_dof_indices(dof_indices);
+
+      for (unsigned int i = 0; i < n_dofs_per_cell; ++i)
+        {
+          for (auto patch_index : patch_2_dof_index[dof_indices[i]])
+            {
+              level_three_patch_iterators.insert(
+                vertex_to_cell_map[patch_index].begin(),
+                vertex_to_cell_map[patch_index].end());
+            }
+        }
+      return level_three_patch_iterators;
+    }
+
+
+    template <int dim>
+    std::array<Point<dim>, dim + 1>
+    get_cell_vertices(
+      const typename Triangulation<dim>::active_cell_iterator &cell)
+    {
+      std::array<Point<dim>, dim + 1> points;
+      for (unsigned int i = 0; i < dim + 1; ++i)
+        {
+          points[i] = cell->vertex(i);
+        }
+      return points;
+    }
+
+    template <int dim>
+    bool
+    is_two_cells_attached(
+      const typename Triangulation<dim>::active_cell_iterator &cell_1,
+      const typename Triangulation<dim>::active_cell_iterator &cell_2)
+    {
+      for (const auto i : cell_1->vertex_indices())
+        for (const auto j : cell_2->vertex_indices())
+          if (cell_1->vertex_index(i) == cell_2->vertex_index(j))
+            return true;
+      return false;
+    }
+
+    template <int dim>
+    std::vector<std::tuple<types::global_dof_index, unsigned int, unsigned int>>
+    get_shared_vertices(
+      const typename DoFHandler<dim>::active_cell_iterator &cell_1,
+      const typename DoFHandler<dim>::active_cell_iterator &cell_2)
+    {
+      std::vector<types::global_dof_index> local_dofs_1(
+        cell_1->vertex_indices().size());
+      std::vector<types::global_dof_index> local_dofs_2(
+        cell_2->vertex_indices().size());
+
+      cell_1->get_dof_indices(local_dofs_1);
+      cell_2->get_dof_indices(local_dofs_2);
+
+      std::vector<
+        std::tuple<types::global_dof_index, unsigned int, unsigned int>>
+        shared_vertices;
+      for (const auto v1 : cell_1->vertex_indices())
+        {
+          for (const auto v2 : cell_2->vertex_indices())
+            {
+              if (local_dofs_1[v1] == local_dofs_2[v2])
+                shared_vertices.push_back(
+                  std::make_tuple(local_dofs_1[v1], v1, v2));
+            }
+        }
+      return shared_vertices;
+    }
+
+    template <int dim>
+    std::vector<std::set<typename DoFHandler<dim>::active_cell_iterator>>
+    get_vertex_to_cell_dof_map(const dealii::DoFHandler<dim> &dh)
+    {
+      unsigned int dofs_per_cell = dh.get_fe().dofs_per_cell;
+      std::vector<std::set<typename DoFHandler<dim>::active_cell_iterator>>
+                                           vertex_to_cell_map(dh.n_dofs());
+      std::vector<types::global_dof_index> local_indices(dofs_per_cell);
+      for (const auto &cell : dh.active_cell_iterators())
+        {
+          cell->get_dof_indices(local_indices);
+          for (unsigned int i = 0; i < dofs_per_cell; ++i)
+            vertex_to_cell_map[local_indices[i]].insert(cell);
+        }
+      return vertex_to_cell_map;
+    }
+
+
+    template <int dim>
+    void
+    serial_grid_generator(Triangulation<dim> &tria_serial,
+                          const std::shared_ptr<TestParameters<dim>> prm)
+    {
+      Triangulation<dim> tria_quad;
+
+      if (prm->triangulation_parameters.domain_type == "cube")
+        {
+          GridGenerator::hyper_cube(tria_quad, -2, 2, false);
+          tria_quad.refine_global(3);
+          convert_quad_to_simplex(tria_quad, tria_serial);
+          for (const auto &cell : tria_serial.active_cell_iterators())
+            if (std::abs(cell->center()[0]) > 1 ||
+                std::abs(cell->center()[1]) > 1)
+              cell->recursively_set_material_id(1);
+          tria_serial.refine_global(
+            prm->triangulation_parameters.n_global_refinements);
+        }
+      else if (prm->triangulation_parameters.domain_type == "disk")
+        {
+          GridGenerator::hyper_ball_balanced(tria_quad, Point<dim>(), 1.0);
+          tria_quad.refine_global(
+            prm->triangulation_parameters.n_global_refinements);
+
+          // incompatibility: remove all manifold ids
+          for (const auto &cell : tria_quad.active_cell_iterators())
+            {
+              cell->set_manifold_id(numbers::flat_manifold_id);
+              for (auto &face : cell->face_iterators())
+                face->set_manifold_id(numbers::flat_manifold_id);
+              if (cell->center().norm() > 1)
+                cell->recursively_set_material_id(1);
+            }
+          GridGenerator::convert_hypercube_to_simplex_mesh(tria_quad,
+                                                           tria_serial);
+        }
+      else if (prm->triangulation_parameters.domain_type == "l-shaped")
+        {
+          GridGenerator::hyper_cube(tria_quad, -2, 2, false);
+          tria_quad.refine_global(
+            prm->triangulation_parameters.n_global_refinements);
+          for (const auto &cell : tria_quad.active_cell_iterators())
+            if (std::abs(cell->center()[0]) > 1 ||
+                std::abs(cell->center()[1]) > 1 ||
+                (cell->center()[0] < 1 && cell->center()[0] > 0 &&
+                 cell->center()[1] < 1 && cell->center()[1] > 0))
+              cell->recursively_set_material_id(1);
+          GridGenerator::convert_hypercube_to_simplex_mesh(tria_quad,
+                                                           tria_serial);
+        }
+      else if (prm->triangulation_parameters.domain_type == "ellipse")
+        {
+          std::string extension =
+            prm->triangulation_parameters.domain_type.substr(
+              prm->triangulation_parameters.domain_type.find_last_of('.') + 1);
+          GridIn<dim> grid_in;
+          grid_in.attach_triangulation(tria_serial);
+          std::ifstream input_file("embedded_ellipse.msh");
+          AssertThrow(input_file,
+                      ExcIO(prm->triangulation_parameters.domain_type));
+          grid_in.read_msh(input_file);
+
+          auto elliptic_prm =
+            dynamic_cast<EllipticProblemParameters<dim> *>(&(*prm));
+
+          const double elliptic_center_x =
+            elliptic_prm->ellipse_parameters.center_x;
+          const double elliptic_center_y =
+            elliptic_prm->ellipse_parameters.center_y;
+
+          const Point<dim> ellipse_center(elliptic_center_x, elliptic_center_y);
+
+          const double major_radii =
+            elliptic_prm->ellipse_parameters.major_length;
+          const double minor_radii =
+            elliptic_prm->ellipse_parameters.minor_length;
+          const double eccentricity =
+            sqrt(1 - pow(minor_radii / major_radii, 2.0));
+          const double   theta = elliptic_prm->ellipse_parameters.theta;
+          Tensor<1, dim> ellipse_axis;
+          ellipse_axis[0] = cos(-theta);
+          ellipse_axis[1] = sin(-theta);
+          const EllipticalManifold<dim> ellipse_manifold(ellipse_center,
+                                                         ellipse_axis,
+                                                         eccentricity);
+          // const double ellipse_inside_box_size = minor_radii / 1.0;
+          // const double x_range_left =
+          //   elliptic_center_x - ellipse_inside_box_size;
+          // const double x_range_right =
+          //   elliptic_center_x + ellipse_inside_box_size;
+          // const double y_range_left =
+          //   elliptic_center_y - ellipse_inside_box_size;
+          // const double y_range_right =
+          //   elliptic_center_y + ellipse_inside_box_size;
+
+          const double box_size = elliptic_prm->ellipse_parameters.domain_size;
+          tria_serial.reset_all_manifolds();
+          for (auto &cell : tria_serial.active_cell_iterators())
+            {
+              const auto cell_center = cell->center();
+
+              const double distance_square =
+                pow(((cell_center[0] - elliptic_center_x) * cos(theta) -
+                     (cell_center[1] - elliptic_center_y) * sin(theta)) /
+                      major_radii,
+                    2.0) +
+                pow(((cell_center[0] - elliptic_center_x) * sin(theta) +
+                     (cell_center[1] - elliptic_center_y) * cos(theta)) /
+                      minor_radii,
+                    2.0);
+
+              // if (distance_square < 1.0 && !(cell_center[0] > x_range_left &&
+              //                                cell_center[0] < x_range_right
+              //                                && cell_center[1] > y_range_left
+              //                                && cell_center[1] <
+              //                                y_range_right))
+              if (sqrt(distance_square) < 1.0 && sqrt(distance_square) > 0.75)
+                {
+                  cell->set_all_manifold_ids(0);
+                  // for (const auto f : cell->face_indices())
+                  //   cell->neighbor(f)->set_all_manifold_ids(0);
+                }
+
+              if (cell_center[0] > 0 && cell_center[0] < box_size &&
+                  cell_center[1] > 0 && cell_center[1] < box_size)
+                cell->set_material_id(0);
+              else
+                cell->set_material_id(1);
+            }
+          tria_serial.set_manifold(0, ellipse_manifold);
+          tria_serial.refine_global(
+            prm->triangulation_parameters.n_global_refinements);
+          // convert_quad_to_simplex(tria_quad, tria_serial);
+          //          tria_serial.reset_all_manifolds();
+
+          if (Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0)
+            {
+              std::ofstream out("grid_ellipse.vtk");
+              GridOut       grid_out;
+              grid_out.write_vtk(tria_serial, out);
+            }
+        }
+      else
+        {
+          GridIn<dim> grid_in;
+          grid_in.attach_triangulation(tria_quad);
+          std::ifstream input_file(prm->triangulation_parameters.domain_type);
+          AssertThrow(input_file,
+                      ExcIO(prm->triangulation_parameters.domain_type));
+          grid_in.read_msh(input_file);
+
+          tria_quad.refine_global(
+            prm->triangulation_parameters.n_global_refinements);
+          convert_quad_to_simplex(tria_quad, tria_serial);
+
+
+          if (Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0)
+            {
+              std::ofstream     out("grid_tri.svg");
+              GridOut           grid_out;
+              GridOutFlags::Svg flags(2,
+                                      4,
+                                      true,
+                                      GridOutFlags::Svg::Background::white,
+                                      0,
+                                      GridOutFlags::Svg::Coloring::material_id);
+              grid_out.set_flags(flags);
+              grid_out.write_svg(tria_serial, out);
+            }
+        }
+    }
+
+    namespace internal
+    {
+      template <int dim>
+      void
+      orientation(const std::vector<Point<dim>> &vertices,
+                  std::array<int, dim + 1>      &list)
+      {
+        std::vector<Point<dim>> points(dim + 1);
+        for (unsigned int d = 0; d < dim + 1; ++d)
+          {
+            points[d] = vertices[list[d]];
+          }
+        // See 10th slides from following link for derivation
+        // of the formula
+        double val = points[0][0] * (points[1][1] - points[2][1]) +
+                     points[1][0] * (points[2][1] - points[0][1]) +
+                     points[2][0] * (points[0][1] - points[1][1]);
+        if (val < 0) // clockwise
+          std::swap(list[0], list[1]);
+      }
+    } // namespace internal
+
+
+    template <int dim>
+    void
+    convert_quad_to_simplex(const Triangulation<dim> &tria_quad,
+                            Triangulation<dim>       &tria_simplex)
+    {
+      const unsigned int      n_quad_cells    = tria_quad.n_active_cells();
+      const unsigned int      n_quad_vertices = tria_quad.n_vertices();
+      std::vector<Point<dim>> centers(n_quad_cells);
+      unsigned int            counter = 0;
+      for (const auto &cell_quad : tria_quad.active_cell_iterators())
+        {
+          centers[counter] = cell_quad->center();
+          counter++;
+        }
+      std::vector<Point<dim>> vertices(n_quad_cells + n_quad_vertices);
+      std::vector<std::array<int, dim + 1>> cell_vertices(2 * dim *
+                                                          n_quad_cells);
+      std::vector<unsigned int> material_ids(2 * dim * n_quad_cells);
+      const auto               &quad_vertices = tria_quad.get_vertices();
+      for (unsigned int i = 0; i < n_quad_vertices; ++i)
+        vertices[i] = quad_vertices[i];
+      for (unsigned int i = 0; i < n_quad_cells; ++i)
+        vertices[n_quad_vertices + i] = centers[i];
+
+      unsigned int center_counter  = 0;
+      unsigned int simplex_counter = 0;
+      for (const auto &cell_quad : tria_quad.active_cell_iterators())
+        {
+          unsigned int center_index = n_quad_vertices + center_counter;
+          for (const auto f : cell_quad->face_indices())
+            {
+              std::array<int, dim + 1> list;
+              list[0] = center_index;
+              for (unsigned int d = 0; d < dim; ++d)
+                list[d + 1] = cell_quad->face(f)->vertex_index(d);
+              internal::orientation<dim>(vertices, list);
+              cell_vertices[simplex_counter] = list;
+              material_ids[simplex_counter]  = cell_quad->material_id();
+              simplex_counter++;
+            }
+          center_counter++;
+        }
+      std::vector<CellData<dim>> cells(cell_vertices.size(),
+                                       CellData<dim>(dim + 1));
+      for (unsigned int i = 0; i < cell_vertices.size(); ++i)
+        {
+          for (unsigned int j = 0; j < cell_vertices[i].size(); ++j)
+            cells[i].vertices[j] = cell_vertices[i][j];
+          cells[i].material_id = material_ids[i];
+        }
+
+      tria_simplex.create_triangulation(vertices, cells, SubCellData());
+    }
+
+    // Explicit instantiation
+
+    template unsigned int
+    get_local_index<2>(const typename Triangulation<2>::active_cell_iterator &,
+                       const unsigned int);
+
+    template unsigned int
+    get_local_index<3>(const typename Triangulation<3>::active_cell_iterator &,
+                       const unsigned int);
+
+    template std::vector<std::set<types::global_dof_index>>
+    get_level_two_patch_dof_indices<2>(const DoFHandler<2> &);
+
+    template std::vector<std::set<types::global_dof_index>>
+    get_level_two_patch_dof_indices<3>(const DoFHandler<3> &);
+
+    template std::vector<std::set<types::global_dof_index>>
+    get_level_two_patch_dof_indices<2>(
+      const DoFHandler<2> &,
+      const std::vector<std::set<typename DoFHandler<2>::active_cell_iterator>>
+        &);
+
+    template std::vector<std::set<types::global_dof_index>>
+    get_level_two_patch_dof_indices<3>(
+      const DoFHandler<3> &,
+      const std::vector<std::set<typename DoFHandler<3>::active_cell_iterator>>
+        &);
+
+    template std::vector<std::vector<types::global_dof_index>>
+    get_level_two_patch_dof_indices<2>(const DoFHandler<2> &dh,
+                                       const IndexSet &locally_relevant_dofs);
+
+    template std::vector<std::vector<types::global_dof_index>>
+    get_level_two_patch_dof_indices<3>(const DoFHandler<3> &dh,
+                                       const IndexSet &locally_relevant_dofs);
+
+    template void
+    get_level_one_patch<2>(
+      const typename DoFHandler<2>::active_cell_iterator &,
+      const std::vector<std::set<typename DoFHandler<2>::active_cell_iterator>>
+        &,
+      std::set<typename DoFHandler<2>::active_cell_iterator> &);
+
+
+    template void
+    get_level_one_patch<3>(
+      const typename DoFHandler<3>::active_cell_iterator &,
+      const std::vector<std::set<typename DoFHandler<3>::active_cell_iterator>>
+        &,
+      std::set<typename DoFHandler<3>::active_cell_iterator> &);
+
+    template std::set<typename DoFHandler<2>::active_cell_iterator>
+    get_level_three_patch<2>(
+      const typename DoFHandler<2>::active_cell_iterator &cell,
+      const std::vector<std::set<typename DoFHandler<2>::active_cell_iterator>>
+                                                           &vertex_to_cell_map,
+      const std::vector<std::set<types::global_dof_index>> &patch_2_dof_index);
+
+    template std::set<typename DoFHandler<3>::active_cell_iterator>
+    get_level_three_patch<3>(
+      const typename DoFHandler<3>::active_cell_iterator &cell,
+      const std::vector<std::set<typename DoFHandler<3>::active_cell_iterator>>
+                                                           &vertex_to_cell_map,
+      const std::vector<std::set<types::global_dof_index>> &patch_2_dof_index);
+
+    template std::array<Point<2>, 3>
+    get_cell_vertices(const typename Triangulation<2>::active_cell_iterator &);
+
+    template std::array<Point<3>, 4>
+    get_cell_vertices(const typename Triangulation<3>::active_cell_iterator &);
+
+    template bool
+    is_two_cells_attached<2>(
+      const typename Triangulation<2>::active_cell_iterator &cell_1,
+      const typename Triangulation<2>::active_cell_iterator &cell_2);
+
+    template bool
+    is_two_cells_attached<3>(
+      const typename Triangulation<3>::active_cell_iterator &cell_1,
+      const typename Triangulation<3>::active_cell_iterator &cell_2);
+
+    template std::vector<
+      std::tuple<types::global_dof_index, unsigned int, unsigned int>>
+    get_shared_vertices<2>(
+      const typename DoFHandler<2>::active_cell_iterator &cell_1,
+      const typename DoFHandler<2>::active_cell_iterator &cell_2);
+
+    template std::vector<
+      std::tuple<types::global_dof_index, unsigned int, unsigned int>>
+    get_shared_vertices<3>(
+      const typename DoFHandler<3>::active_cell_iterator &cell_1,
+      const typename DoFHandler<3>::active_cell_iterator &cell_2);
+
+    template std::vector<std::set<typename DoFHandler<2>::active_cell_iterator>>
+    get_vertex_to_cell_dof_map<2>(const dealii::DoFHandler<2> &dh);
+
+    template std::vector<std::set<typename DoFHandler<3>::active_cell_iterator>>
+    get_vertex_to_cell_dof_map<3>(const dealii::DoFHandler<3> &dh);
+
+    template void
+    serial_grid_generator<2>(Triangulation<2> &,
+                             const std::shared_ptr<TestParameters<2>>);
+
+    template void
+    convert_quad_to_simplex<2>(const Triangulation<2> &, Triangulation<2> &);
+
+  } // namespace GridTools
+} // namespace dealii

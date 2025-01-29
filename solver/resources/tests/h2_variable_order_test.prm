@@ -1,0 +1,69 @@
+# Parameter file generated with
+# DEAL_II_PACKAGE_VERSION = 9.4.0
+set deal.II verbose level = 0
+subsection Coefficient Function
+  set Function constants  = 
+  set Function expression = 1
+  set Variable names      = x,y,t
+end
+subsection Diffusion Function
+  set Function constants  =
+  set Function expression = 1.0
+  set Variable names      = x,y,t
+end
+subsection Fractional Order Range Settings
+  set Max order = 0.9
+  set Min order = 0.7
+end
+subsection Fractional Power Function
+  set Function constants  = centx = -0.4, centy = 0.4, suppx = 1.0, suppy = 1.0
+  set Function expression = 0.7 - 0.2 * if(abs(x-centx)*2./suppx < 1., exp(1.0-1./(1.0-((x-centx)*2/suppx)^2)), 0.) * if(abs(y-centy)*2./suppy < 1., exp(1.0-1./(1.0-((y-centy)*2/suppy)^2)), 0.)
+  set Variable names      = x,y,t
+end
+subsection Fractional Power Derivative Function
+  set Function constants  = centx = -0.4, centy = 0.4, suppx = 1.0, suppy = 1.0
+  set Function expression = -0.2 * if(abs((x-centx)*2./suppx) < 1., -8.*(x-centx) /((1.0-((x-centx)*2/suppx)^2) * suppx)^2 * exp(1.0-1./(1.0-((x-centx)*2/suppx)^2)), 0.) * if(abs((y-centy)*2./suppy) < 1., exp(1.0-1./(1.0-((y-centy)*2/suppy)^2)), 0.) ; 0.15 * if(abs(x-centx)*2./suppx < 1., exp(1.0-1./(1.0-((x-centx)*2/suppx)^2)), 0.) * if(abs(y-centy)*2./suppy < 1.,  -8.*(y-centy) /((1.0-((y-centy)*2/suppy)^2) * suppx)^2 * exp(1.0-1./(1.0-((y-centy)*2/suppy)^2)), 0.)
+  set Variable names      = x,y,t
+end
+# subsection Fractional Power Function
+#   set Function constants  = centx = 0.25, centy = 0.25, suppx = 1., suppy = 1.
+#   set Function expression = 0.6 + 0.25 * if(abs(x-centx)*2./suppx < 1., 0.5*(1+cos(pi*((x-centx)*2/suppx))), 0.) * if(abs(y-centy)*2./suppy < 1.,0.5*(1+cos(pi*((y-centy)*2/suppy))), 0.)
+#   set Variable names      = x,y,t
+# end
+# subsection Fractional Power Derivative Function
+#   set Function constants  = centx = 0.25, centy = 0.25, suppx = 1., suppy = 1.
+#   set Function expression = 0.25 * if(abs((x-centx)*2./suppx) < 1., -pi/suppx*sin(pi*((x-centx)*2/suppx)), 0.) * if(abs((y-centy)*2./suppy) < 1., 0.5*(1+cos(pi*((y-centy)*2/suppy))), 0.) ; 0.15 * if(abs(x-centx)*2./suppx < 1., 0.5*(1+cos(pi*((x-centx)*2/suppx))), 0.) * if(abs(y-centy)*2./suppy < 1.,  -pi/suppy*sin(pi*((y-centy)*2/suppy)), 0.)
+#   set Variable names      = x,y,t
+# end
+# subsection Fractional Power Function
+#   set Function constants  = 
+#   set Function expression = 0.9
+#   set Variable names      = x,y,t
+# end
+# subsection Fractional Power Derivative Function
+#   set Function constants  = 
+#   set Function expression = 0;0
+#   set Variable names      = x,y,t
+# end
+subsection Right Hand Side Function
+  set Function constants  = 
+  # set Function expression = (abs(x)<1 && abs(y)<1)? (1-x^2)^15*(1-y^2)^15 : 0.
+  set Function expression = (abs(x)<1 && abs(y)<1)? 20.0 : 0.
+  set Variable names      = x,y,t
+end
+subsection Quadrature Settings
+  set Quadrature order for far field = 1
+end
+subsection Triangulation settings
+  set Boundary mapping degree      = 1
+  set Number of global refinements = 7
+end
+subsection HMatrix Settings
+  set Leaf size = 64
+  set Admissiblility parameter = 0.75
+  set N interpolation points = 11
+end
+subsection Fast Multiple Method Settings
+  set Expansion order = 5
+  set Number of bodies per each leaf = 128
+end
