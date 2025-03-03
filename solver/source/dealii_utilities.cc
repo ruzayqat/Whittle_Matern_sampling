@@ -11,6 +11,8 @@
 #include <deal.II/grid/grid_tools.h>
 #include <deal.II/grid/manifold_lib.h>
 
+#include <deal.II/lac/trilinos_vector.h>
+
 #include <fstream>
 
 
@@ -552,6 +554,88 @@ namespace dealii
       tria_simplex.create_triangulation(vertices, cells, SubCellData());
     }
 
+    template <int dim>
+    Vector<double>
+    compute_distributed_serial_map(const DoFHandler<dim>    &dof_handler,
+                                   const DoFHandler<dim>    &serial_dof_handler,
+                                   const FiniteElement<dim> &fe,
+                                   const IndexSet           &locally_owned_dofs,
+                                   const MPI_Comm            mpi_communicator)
+    {
+      TrilinosWrappers::MPI::Vector distributed_dof_to_dof_map(
+        locally_owned_dofs, mpi_communicator);
+
+      const unsigned int rank =
+        Utilities::MPI::this_mpi_process(mpi_communicator);
+      MPI_Barrier(mpi_communicator);
+
+      for (auto cell : dof_handler.active_cell_iterators())
+        if (cell->is_locally_owned())
+          {
+            std::vector<types::global_dof_index> dof_indices(fe.dofs_per_cell);
+            cell->get_dof_indices(dof_indices);
+            for (auto cell_serial : serial_dof_handler.active_cell_iterators())
+              if (cell_serial->subdomain_id() == rank &&
+                  cell_serial->center().distance(cell->center()) < 1e-4)
+                {
+                  std::vector<types::global_dof_index> serial_dof_indices(
+                    fe.dofs_per_cell);
+                  cell_serial->get_dof_indices(serial_dof_indices);
+
+                  for (const auto i : cell->vertex_indices())
+                    for (const auto j : cell_serial->vertex_indices())
+                      if (cell->vertex(i).distance(cell_serial->vertex(j)) <
+                          1e-4)
+                        {
+                          distributed_dof_to_dof_map[dof_indices[i]] =
+                            (double)serial_dof_indices[j];
+                        }
+                  break;
+                }
+          }
+
+      distributed_dof_to_dof_map.compress(VectorOperation::insert);
+
+      Vector<double> distributed_map(distributed_dof_to_dof_map);
+      return distributed_map;
+    }
+
+    void
+    scatter_serial_vector_to_distributed_vector(
+      const Vector<double>          &serial_vector,
+      TrilinosWrappers::MPI::Vector &distributed_vector,
+      const IndexSet                &locally_owned_dofs,
+      Vector<double>                &distributed_map)
+    {
+      distributed_vector = 0;
+      const unsigned int n_rank =
+        Utilities::MPI::n_mpi_processes(MPI_COMM_WORLD);
+
+      std::vector<unsigned int> local_index_set =
+        locally_owned_dofs.get_index_vector();
+
+      const auto serial_index_set =
+        Utilities::MPI::gather(MPI_COMM_WORLD, local_index_set);
+
+      std::vector<std::vector<double>> local_vector_copy(n_rank);
+      for (unsigned int r = 0; r < n_rank; ++r)
+        {
+          local_vector_copy[r].resize(serial_index_set[r].size());
+          for (unsigned int i = 0; i < serial_index_set[r].size(); ++i)
+            {
+              local_vector_copy[r][i] = serial_vector[serial_index_set[r][(
+                unsigned int)distributed_map[i]]];
+            }
+        }
+
+      std::vector<double> local_vector_copy_scattered =
+        Utilities::MPI::scatter(MPI_COMM_WORLD, local_vector_copy);
+      for (unsigned int i = 0; i < local_vector_copy_scattered.size(); ++i)
+        distributed_vector[local_index_set[i]] = local_vector_copy_scattered[i];
+
+      distributed_vector.compress(VectorOperation::insert);
+    }
+
     // Explicit instantiation
 
     template unsigned int
@@ -657,6 +741,13 @@ namespace dealii
 
     template void
     convert_quad_to_simplex<2>(const Triangulation<2> &, Triangulation<2> &);
+
+    template Vector<double>
+    compute_distributed_serial_map(const DoFHandler<2> &,
+                                   const DoFHandler<2> &,
+                                   const FiniteElement<2> &,
+                                   const IndexSet &,
+                                   const MPI_Comm);
 
   } // namespace GridTools
 } // namespace dealii

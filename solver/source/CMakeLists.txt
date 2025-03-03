@@ -24,6 +24,7 @@ set(_mpi_sources
 	mpi_variable_order.cc
 	mg_tools.cc
 	gmsh_ellipse.cc
+	spde_utilities.cc
 )
 
 file(GLOB_RECURSE _headers ../include/*.h)

@@ -344,11 +344,12 @@ IntegralFractionalLaplacian<dim>::assemble_system_one_cell(
       edge_shared_cells_assembler(cell_i, cell_j, scratch, task);
     }
   else if (shared_vertices.size() == 3)
-    {}
+    {
+    }
   else
     {
       Assert(false,
-             ExcMessage("Vertex-sharing check reaches an impossible case."))
+             ExcMessage("Vertex-sharing check reaches an impossible case."));
     }
 }
 

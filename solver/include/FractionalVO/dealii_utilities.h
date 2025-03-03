@@ -4,6 +4,8 @@
 
 #include <deal.II/dofs/dof_handler.h>
 
+#include <deal.II/fe/fe.h>
+
 #include <deal.II/grid/tria.h>
 
 #include "FractionalVO/parameter.h"
@@ -99,6 +101,21 @@ namespace dealii
     void
     convert_quad_to_simplex(const Triangulation<dim> &tria_quad,
                             Triangulation<dim>       &tria_simplex);
+
+    template <int dim>
+    Vector<double>
+    compute_distributed_serial_map(const DoFHandler<dim>    &dof_handler,
+                                   const DoFHandler<dim>    &serial_dof_handler,
+                                   const FiniteElement<dim> &fe,
+                                   const IndexSet           &locally_owned_dofs,
+                                   const MPI_Comm            mpi_communicator);
+
+    void
+    scatter_serial_vector_to_distributed_vector(
+      const Vector<double>          &serial_vector,
+      TrilinosWrappers::MPI::Vector &distributed_vector,
+      const IndexSet                &locally_owned_dofs,
+      Vector<double>                &distributed_map);
 
   } // namespace GridTools
 } // namespace dealii

@@ -294,7 +294,7 @@ FDProblem<dim>::near_field_assemble_system_one_cell(
   else
     {
       Assert(false,
-             ExcMessage("Vertex-sharing check reaches an impossible case."))
+             ExcMessage("Vertex-sharing check reaches an impossible case."));
     }
 }
 

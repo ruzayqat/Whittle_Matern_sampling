@@ -50,6 +50,7 @@
 #include "FractionalVO/variable_kernel.h"
 #include <h2opus/distributed/distributed_geometric_construction.cuh>
 
+
 using namespace dealii;
 
 template <int dim>
@@ -65,6 +66,7 @@ MPIVariableOrder<dim>::MPIVariableOrder(
   , mapping(FE_SimplexP<dim>(1))
   , serial_dof_handler(serial_triangulation)
   , hmatrix(0)
+  , random_generator()
   , timer(mpi_communicator,
           pcout,
           TimerOutput::summary,
@@ -398,7 +400,7 @@ MPIVariableOrder<dim>::near_field_assemble_system_one_cell(
   else
     {
       Assert(false,
-             ExcMessage("Vertex-sharing check reaches an impossible case."))
+             ExcMessage("Vertex-sharing check reaches an impossible case."));
     }
 }
 
@@ -453,20 +455,19 @@ MPIVariableOrder<dim>::assemble_system()
 
             for (unsigned int q = 0; q < quadrature_formula.size(); ++q)
               {
-                const double JxW    = fe_values.JxW(q);
-                const double weight = quad_values[quad_count + q];
-                const Point<dim> &x_q = fe_values.quadrature_point(q);
-                const double k2s = pow(prm->constants.kappa, 
-                                      2*prm->fractional_power.value(x_q));
+                const double      JxW    = fe_values.JxW(q);
+                const double      weight = quad_values[quad_count + q];
+                const Point<dim> &x_q    = fe_values.quadrature_point(q);
+                const double      k2s    = pow(prm->constants.kappa,
+                                       2 * prm->fractional_power.value(x_q));
                 for (unsigned int i = 0; i < n_dofs_per_cell; ++i)
                   {
-                    const double      u   = fe_values.shape_value(i, q);
+                    const double u = fe_values.shape_value(i, q);
                     for (unsigned int j = 0; j < n_dofs_per_cell; ++j)
                       {
-                        const double      v   = fe_values.shape_value(j, q);
+                        const double v = fe_values.shape_value(j, q);
                         local_mass(i, j) +=
-                          u * v * weight * JxW +
-                          u * v * k2s * JxW;
+                          u * v * weight * JxW + u * v * k2s * JxW;
                       }
                   }
               }
@@ -944,6 +945,30 @@ MPIVariableOrder<dim>::assemble_complement()
   complement_matrix.compress(VectorOperation::add);
 }
 
+
+template <int dim>
+void
+MPIVariableOrder<dim>::compute_random_rhs()
+{
+  rhs = 0;
+  // first compute the rhs hand side vector on rank 0
+
+  int rank = Utilities::MPI::this_mpi_process(mpi_communicator);
+
+  Vector<double> serial_rhs;
+  if (rank == 0)
+    {
+      random_generator.initialize(serial_dof_handler, mapping);
+      serial_rhs.reinit(serial_dof_handler.n_dofs());
+      random_generator.get_serial_random_rhs(serial_rhs);
+    }
+  auto distributed_map = GridTools::compute_distributed_serial_map<dim>(
+    dof_handler, serial_dof_handler, fe, locally_owned_dofs, mpi_communicator);
+  GridTools::scatter_serial_vector_to_distributed_vector(serial_rhs,
+                                                         rhs,
+                                                         locally_owned_dofs,
+                                                         distributed_map);
+}
 
 template <int dim>
 void
