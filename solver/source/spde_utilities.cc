@@ -31,6 +31,7 @@ namespace dealii
                                            const Mapping<dim>    &mapping)
     {
       // Assemble the global matrix
+      std::cout << "   Assembling the mass ...\n";
       SparseMatrix<double>      mass_matrix;
       AffineConstraints<double> constraints;
       SparsityPattern           sp;
@@ -52,6 +53,8 @@ namespace dealii
       unsigned int       n_dofs_per_cell = sdh.get_fe().dofs_per_cell;
       FullMatrix<double> local_mass(n_dofs_per_cell, n_dofs_per_cell);
       std::vector<types::global_dof_index> local_indices(n_dofs_per_cell);
+
+      mass_matrix = 0;
       for (auto &cell : sdh.active_cell_iterators())
         {
           fe_values.reinit(cell);
@@ -78,7 +81,8 @@ namespace dealii
 
 
       // extract the matrix matrix for the active points
-      std::vector<dealii::types::global_dof_index> active_dof_index;
+      std::cout << "   Extracting the active mass...\n";
+      active_dof_index.resize(sdh.n_dofs());
       std::vector<types::global_dof_index> face_local_indices(fe.dofs_per_face);
       for (unsigned int i = 0; i < sdh.n_dofs(); ++i)
         active_dof_index[i] = 0;
@@ -114,11 +118,6 @@ namespace dealii
             n_active_dofs++;
           }
 
-      H2OpusWrappers::PointCloud<dim> point_cloud(sdh.get_triangulation(),
-                                                  n_active_dofs);
-      inverse_active_vertex_map = point_cloud.get_inverse_active_vertex_map();
-      active_vertex_map         = point_cloud.get_active_vertex_map();
-
       FullMatrix<double> active_mass_matrix(n_active_dofs, n_active_dofs);
       for (auto entry = mass_matrix.begin(); entry != mass_matrix.end();
            ++entry)
@@ -128,16 +127,16 @@ namespace dealii
           if (active_dof_index[i] != numbers::invalid_unsigned_int &&
               active_dof_index[j] != numbers::invalid_unsigned_int)
             {
-              const auto active_i = inverse_active_vertex_map[i];
-              const auto active_j = inverse_active_vertex_map[j];
+              const auto active_i                    = active_dof_index[i];
+              const auto active_j                    = active_dof_index[j];
               active_mass_matrix(active_i, active_j) = entry->value();
             }
         }
-
+      // std::cout << " Matrix norm: " << active_mass_matrix.frobenius_norm()
+      //           << std::endl;
       // do the cholesky factorization
-      FullMatrix<double> cholesky_copy(n_active_dofs, n_active_dofs);
-      active_mass_matrix.cholesky(cholesky_copy);
-      cholesky.copy_from(cholesky_copy);
+      std::cout << "   Doing Cholesky factorization ...\n";
+      cholesky.cholesky(active_mass_matrix);
     }
 
     template <int dim>
@@ -153,16 +152,16 @@ namespace dealii
     void
     RandomVectorGenerator<dim>::get_serial_random_rhs(Vector<double> &rhs)
     {
-      // generate a random vector
       Vector<double> vector(n_active_dofs);
 
       get_serial_random_vector(vector);
-      cholesky.vmult(rhs, vector);
+      Vector<double> temp(n_active_dofs);
+      cholesky.vmult(temp, vector);
       for (unsigned int i = 0; i < rhs.size(); ++i)
-        if (active_vertex_map[i] == numbers::invalid_unsigned_int)
+        if (active_dof_index[i] == numbers::invalid_unsigned_int)
           rhs[i] = 0;
         else
-          rhs[i] = vector[active_vertex_map[i]];
+          rhs[i] = temp[active_dof_index[i]];
     }
 
     template class RandomVectorGenerator<2>;

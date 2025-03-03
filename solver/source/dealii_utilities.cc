@@ -610,6 +610,8 @@ namespace dealii
       distributed_vector = 0;
       const unsigned int n_rank =
         Utilities::MPI::n_mpi_processes(MPI_COMM_WORLD);
+      const unsigned int rank =
+        Utilities::MPI::this_mpi_process(MPI_COMM_WORLD);
 
       std::vector<unsigned int> local_index_set =
         locally_owned_dofs.get_index_vector();
@@ -618,15 +620,19 @@ namespace dealii
         Utilities::MPI::gather(MPI_COMM_WORLD, local_index_set);
 
       std::vector<std::vector<double>> local_vector_copy(n_rank);
-      for (unsigned int r = 0; r < n_rank; ++r)
+      if (rank == 0)
         {
-          local_vector_copy[r].resize(serial_index_set[r].size());
-          for (unsigned int i = 0; i < serial_index_set[r].size(); ++i)
+          for (unsigned int r = 0; r < n_rank; ++r)
             {
-              local_vector_copy[r][i] = serial_vector[serial_index_set[r][(
-                unsigned int)distributed_map[i]]];
+              local_vector_copy[r].resize(serial_index_set[r].size());
+              for (unsigned int i = 0; i < serial_index_set[r].size(); ++i)
+                {
+                  local_vector_copy[r][i] =
+                    serial_vector[distributed_map[serial_index_set[r][i]]];
+                }
             }
         }
+      MPI_Barrier(MPI_COMM_WORLD);
 
       std::vector<double> local_vector_copy_scattered =
         Utilities::MPI::scatter(MPI_COMM_WORLD, local_vector_copy);

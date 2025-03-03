@@ -962,6 +962,7 @@ MPIVariableOrder<dim>::compute_random_rhs()
       serial_rhs.reinit(serial_dof_handler.n_dofs());
       random_generator.get_serial_random_rhs(serial_rhs);
     }
+  MPI_Barrier(mpi_communicator);
   auto distributed_map = GridTools::compute_distributed_serial_map<dim>(
     dof_handler, serial_dof_handler, fe, locally_owned_dofs, mpi_communicator);
   GridTools::scatter_serial_vector_to_distributed_vector(serial_rhs,

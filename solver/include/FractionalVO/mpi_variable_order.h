@@ -55,6 +55,14 @@ public:
   }
 
   void
+  run_random_rhs()
+  {
+    make_grid();
+    setup_system();
+    compute_random_rhs();
+  }
+
+  void
   run_assembling()
   {
     make_grid();

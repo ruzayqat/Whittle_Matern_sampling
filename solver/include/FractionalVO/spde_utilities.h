@@ -30,10 +30,9 @@ namespace dealii
       std::default_random_engine       generator;
       std::normal_distribution<double> distribution;
 
-      dealii::FullMatrix<double> cholesky;
-      std::vector<unsigned int>  active_vertex_map;
-      std::vector<unsigned int>  inverse_active_vertex_map;
-      unsigned int               n_active_dofs;
+      dealii::FullMatrix<double>                   cholesky;
+      std::vector<dealii::types::global_dof_index> active_dof_index;
+      unsigned int                                 n_active_dofs;
     };
   } // namespace spde
 } // namespace dealii

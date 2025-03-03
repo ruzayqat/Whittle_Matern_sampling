@@ -33,16 +33,16 @@ run_multigrid()
 int
 main(int argc, char *argv[])
 {
-  // #ifdef DEBUG
-  //   // if (argc > 2)
-  //   {
-  //     std::cout << "PID: " << ::getpid() << " -- Waiting for [Enter]"
-  //               << std::endl;
-  //     if (std::cin.get() == '\n')
-  //       {
-  //       };
-  //   }
-  // #endif
+// #ifdef DEBUG
+//   // if (argc > 2)
+//   {
+//     std::cout << "PID: " << ::getpid() << " -- Waiting for [Enter]"
+//               << std::endl;
+//     if (std::cin.get() == '\n')
+//       {
+//       };
+//   }
+#endif
 
   try
     {
@@ -67,16 +67,18 @@ main(int argc, char *argv[])
       prm->initialize(RESOURCE_DIR "/tests/mpi_main_cube.prm",
                       RESOURCE_DIR "/tests/used_mpi_main_cube.prm");
 
+      MPIVariableOrder<dim> problem(prm);
+      problem.run_random_rhs();
 
-      if (prm->solver_parameters.precondition_type == "mg")
-        run_multigrid();
-      else
-        {
-          MPIVariableOrder<dim> problem(prm);
+      // if (prm->solver_parameters.precondition_type == "mg")
+      //   run_multigrid();
+      // else
+      //   {
+      //     MPIVariableOrder<dim> problem(prm);
 
-          problem.run();
-          problem.get_timer().print_summary();
-        }
+      //     problem.run();
+      //     problem.get_timer().print_summary();
+      //   }
     }
   catch (std::exception &exc)
     {

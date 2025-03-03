@@ -1,5 +1,5 @@
 # Parameter file generated with 
-# DEAL_II_PACKAGE_VERSION = 9.5.1
+# DEAL_II_PACKAGE_VERSION = 9.6.0-rc1
 set deal.II verbose level = 0
 subsection CG Solver Settings
   set Absolute tolerance = 1e-7
@@ -72,5 +72,5 @@ subsection Triangulation settings
   set Boundary mapping degree      = 1
   set Domain type                  = cube
   set Nonlocal boundary condition  = false
-  set Number of global refinements = 2
+  set Number of global refinements = 1
 end
