@@ -1,0 +1,384 @@
+\documentclass[english,15pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage[latin1]{inputenc}
+\usepackage{geometry}
+\geometry{verbose,margin=1in}
+\usepackage{float}
+\usepackage{mathrsfs}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{graphicx}
+%\usepackage{subfigure}
+\usepackage{hyperref}
+\usepackage[color=yellow]{todonotes}
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    filecolor=magenta,      
+    urlcolor=cyan,
+    citecolor = red,
+}
+
+%\usepackage{esint}
+\usepackage{yhmath}
+\makeatletter
+
+\usepackage{bm}
+\numberwithin{equation}{section}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% LyX specific LaTeX commands.
+\floatstyle{ruled}
+%\newfloat{algorithm}{tbp}{loa}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{caption}
+\usepackage{needspace}
+\DeclareCaptionFormat{algor}{%
+  \needspace{6\baselineskip}\hrulefill\par\offinterlineskip\vskip1pt%
+    \textbf{#1#2:} #3\offinterlineskip\hrulefill}
+\DeclareCaptionStyle{algori}{singlelinecheck=off,format=algor,labelsep=space}
+
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% User specified LaTeX commands.
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% LyX specific LaTeX commands.
+%% Because html converters don't know tabularnewline
+
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% Textclass specific LaTeX commands
+
+\usepackage{algorithm}
+ \usepackage{algorithmicx}
+
+\usepackage{amsthm}
+
+
+\usepackage{mathrsfs}
+\usepackage{amssymb}
+
+
+\usepackage{amsfonts}
+
+
+\usepackage{epsfig}
+
+
+\usepackage{bm}
+
+
+\usepackage{mathrsfs}
+
+
+\usepackage{enumerate}
+
+
+\@ifundefined{definecolor}{\@ifundefined{definecolor}
+ {\@ifundefined{definecolor}
+ {\usepackage{color}}{}
+}{}
+}{}
+%\usepackage{subfigure}
+
+%\newtheorem{theorem}{Theorem}[section]
+%\newtheorem{lem}{Lemma}[section]
+%\newtheorem{rem}{Remark}[section]
+%\newtheorem{prop}{Proposition}[section]
+%\newtheorem{cor}{Corollary}[section]
+\newtheorem{ass}{Assumption}[section]
+
+
+\usepackage{subfig}\usepackage[all]{xy}
+
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lem}{Lemma}[section]
+\newtheorem{rem}{Remark}[section]
+\newtheorem{exam}{Example}[section]
+\newtheorem{prop}{Proposition}[section]
+\newtheorem{cor}{Corollary}[section]
+\newcounter{hypA}
+\newenvironment{hypA}{\refstepcounter{hypA}\begin{itemize}
+  \item[({\bf A\arabic{hypA}})]}{\end{itemize}}
+\newcounter{hypB}
+\newenvironment{hypB}{\refstepcounter{hypB}\begin{itemize}
+ \item[({\bf H\arabic{hypB}})]}{\end{itemize}}
+\newcounter{hypD}
+\newenvironment{hypD}{\refstepcounter{hypD}\begin{itemize}
+ \item[({\bf D\arabic{hypD}})]}{\end{itemize}}
+
+
+%%%%%% Multiple references using Cref %%%%%%
+\usepackage[nameinlink, capitalise]{cleveref}
+%\Crefname{figure}{Figure}{Figures}
+\newcommand\crefrangeconjunction{--}
+%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+%%%%%%%%%%%%%55
+\providecommand{\algorithmname}{Algorithm}
+\floatname{algorithm}{\protect\algorithmname}
+\newcommand{\algorithmautorefname}{Algorithm}
+
+\renewcommand{\sectionautorefname}{Section}
+\providecommand*{\remautorefname}{Remark}
+\renewcommand{\subsectionautorefname}{Subsection}
+
+\providecommand*{\examautorefname}{Example}
+\providecommand*{\propautorefname}{Proposition}
+\providecommand*{\assautorefname}{Assumption}
+\providecommand*{\figautorefnameplural}{Figures}
+%%%%%%%%%%%%%%%%%%
+
+\usepackage{babel}\date{}
+
+
+
+\newcommand{\point}{\mbox{\LARGE .}}
+\newcommand{\preuve}{\noindent\mbox{\bf Proof:}\\}
+\newcommand{\cqfd}{\hfill\blbx \\}
+\def\blbx{\hbox{\vrule height 5pt width 5pt depth 0pt}\medskip}
+
+\makeatother
+
+
+
+%splitting a cell in a table diagonally
+\usepackage{diagbox}
+
+%%%%%%%%%%%%%%%%%%%%%
+
+\newcommand{\Oi}{\Omega_{int}}
+\newcommand{\Oe}{\Omega_{ext}}
+
+
+
+
+
+\title{Notes on Whittle-Mat\'{e}rn Fields with Variable Smoothness}
+
+\begin{document}
+
+\author{Hamza Ruzayqat}
+\maketitle
+A Gaussian random field $u$ on $\mathbb{R}^d$ with a Mat\'{e}rn covariance function can be represented as a solution to a fractional-order SPDE:
+\begin{align*}
+(\kappa^2 - \Delta)^s \tau u = \mathcal{W}
+\end{align*} 
+where $\kappa, \tau, s>0$ and $\mathcal{W}$ is Gaussian white noise on $\mathbb{R}^d$.
+
+\subsection*{Constant fractional order}
+Consider the following problem on the open domain $\Omega$ such that $\overline{\Omega}=\overline{\Omega_{int}} \cup \overline{\Omega_{ext}}$ and $\Omega_{int} \cap \Omega_{ext} = \emptyset$:
+
+\begin{equation}\label{e:strong}
+    \begin{aligned}
+        \mathcal A_\Omega u & = f, &  & \text{ in } \Omega_{int},  \\
+        u                     & =0 , &  & \text{ in } \Omega_{ext} ,
+    \end{aligned}
+\end{equation}
+with the operator
+\[
+    \mathcal A_\Omega u := (\kappa^2-\Delta)^{s}u :=  \kappa^{2s} u(x) +   \int_{\Omega} \frac{w_{-2s}(\kappa |x-y|)(u(x)-u(y))}{|x-y|^{d+2s}} dy, 
+\]
+where
+\begin{align*}
+w_{-2s}(\kappa |x-y|) := \frac{2^{1-\frac{d-2s}{2}}}{\pi^{\frac{d}{2}} \Gamma(-s)} \kappa^\frac{d+2s}{2}~ |x-y|^\frac{d+2s}{2} K_{\frac{d+2s}{2}}(\kappa |x-y|)  
+\end{align*}
+where $K_\nu(x)$ is the modified Bessel function of second kind. The operator hence can be rewritten as
+\begin{align*}
+\mathcal A_\Omega u := \kappa^{2s} u(x) + \frac{2^{1-\frac{d-2s}{2}}}{\pi^{\frac{d}{2}} \Gamma(-s)}  \kappa^\frac{d+2s}{2} \int_{\Omega} \frac{ K_{\frac{d+2s}{2}}(\kappa |x-y|)(u(x)-u(y))}{|x-y|^{\frac{d}{2}+s}} dy
+\end{align*}
+
+\subsection*{Varying fractional order}
+
+When the fractional order $s$ is spatially varying, we consider the following model:
+\begin{equation}\label{eq:strong}
+    \begin{aligned}
+      \mathcal A_\Omega^s u & = f, &  & \text{ in } \Omega_{int},  \\
+        u                     & =0 , &  & \text{ in } \Omega_{ext} ,
+    \end{aligned}
+\end{equation}
+with the nonlocal operator
+\[
+    \mathcal A_\Omega^s u =  \kappa^{2s(x)} u(x) +2 \int_{\Omega} \frac{w_{-2s}(x,y) ~(u(x)-u(y))}{|x-y|^{\frac{d+s(x)+s(y)}{2}}} dy, 
+\]
+where
+\begin{align*}
+w_{-2s}(x,y) := \frac{2^{1-\frac{d-s(x)-s(y)}{2}}}{\pi^{\frac{d}{2}} \Gamma(-\frac{s(x)+s(y)}{2})}  \kappa^\frac{d+s(x)+s(y)}{2}  K_{\frac{d+s(x)+s(y)}{2}}(\kappa |x-y|).  
+\end{align*}
+
+\subsection*{Deriving the above nonlocal operator}
+For a vector field $v: \mathbb{R}^d \times \mathbb{R}^d \to \mathbb{R}$, we define a general nonlocal divergence operator as follows:
+\[
+\mathcal{D}[v](x) := \int_{\mathbb{R}^d} (v(x, y) + v(y, x)) \cdot \alpha(x, y) \, dy.
+\]
+In this expression, the vector field $ \alpha(x,y) : \mathbb{R}^d \times \mathbb{R}^d \to \mathbb{R}^d $ possesses the antisymmetric property $\alpha(x,y) = -\alpha(y,x)$ (We observe that $\int_\Omega \int_\Omega \alpha(x, y) dxdy = 0$ for all $\Omega \subseteq \mathbb{R}^d$.) The adjoint operator $ \mathcal{D}^*$ associated with $\mathcal{D}$ in the context of the $L^2(\mathbb{R}^d)$ inner product, which serves as a non-local gradient, is defined through the following identity:
+\[\int_{\mathbb{R}^d} u(x)\cdot \mathcal{D}[v](x) dx - \int_{\mathbb{R}^d \times \mathbb{R}^d} \mathcal{D}^*[u](x,y) \cdot v(y, x) dxdy=0.\]
+One can prove that the adjoint operator that satisfies the above identity is  
+\[
+\mathcal{D}^*[u](x,y) = - (u(y) - u(x)) \alpha(x, y).
+\]
+For a given symmetric function $a:\mathbb{R}^d\times\mathbb{R}^d \to \mathbb{R}^{d\times d}$, the nonlocal diffusion (Laplacian) operator is then 
+\begin{align}
+\label{eq:nl-diff}
+    \mathcal{L} u &= \mathcal{D}[a\cdot \mathcal{D}^*[u]](x) \nonumber\\
+    &= \int_{\mathbb{R}^d} \alpha(x, y)^T \left\{ a(x,y)\cdot\mathcal{D}^*[u](x,y) + a(x,y)\cdot\mathcal{D}^*[u](y,x)\right\} \, dy \nonumber\\
+    &=\int_{\mathbb{R}^d} \alpha(x, y)^T\left\{- (u(y) - u(x)) a(x,y)\alpha(x, y) - (u(x) - u(y))a(y,x) \alpha(y, x)\right\}  \, dy\nonumber\\
+    &= \int_{\mathbb{R}^d} \alpha(x, y)^T\left\{- (u(y) - u(x)) a(x,y)\alpha(x, y) + (u(x) - u(y))a(x,y) \alpha(x, y)\right\}  \, dy\nonumber\\
+     &= -2 \int_{\mathbb R^d} (u(y)-u(x))\gamma (x,y)~ dy
+\end{align}
+with
+$$
+\gamma (x,y) := \alpha(x,y)^T a(x,y) \alpha(x,y).
+$$
+(This is equivalent to $-\Delta u$; see \cite[ Proposition 5.4]{nonloc}). We take $a$ to be
+\begin{align}
+a(x,y) = w_{-2s}(x,y) I_d,
+\end{align}
+where $I_d$ denotes the $d\times d$ identity matrix. We take the vector field $\alpha$ to be
+$$
+\alpha(x,y) = \frac{y-x}{\left|y-x\right|^{\frac{d +s(x)+s(y)}{4} + 1}}, 
+$$
+with $0 \leq \underline{s} \leq s(x) \leq \overline{s} < 1$. Since $\gamma (x,y)=w_{-2s}(x,y)\left|\alpha(x,y)\right|^2$, this results in 
+\begin{align}
+\label{eq:Lu}
+    \mathcal{L}^s u(x) := 2 \int_{\mathbb R^d} \frac{w_{-2s}(x,y) ~(u(x)-u(y))}{|x-y|^{\frac{d+s(x)+s(y)}{2}}} ~dy,
+\end{align}
+where $-\mathcal{L}^s u$ represents a fractional diffusion operator with a spatially variable order $s(x)$ and a spatially variable weight $w_{-2s}$. Restricting the functions to our domain, we have:
+\begin{align}
+\label{eq:Lu_o}
+\mathcal{A}^s_{\Omega} &:=  \left[\kappa^{2s(x)} + \mathcal{L}^s_\Omega\right] u(x)\\
+& =\kappa^{2s(x)} u(x) + 2 \int_{\Omega} \frac{w_{-2s}(x,y) ~(u(x)-u(y))}{|x-y|^{\frac{d+s(x)+s(y)}{2}}} dy, 
+\end{align}
+
+\subsection*{Weak Formulation}
+
+
+Define the energy space
+\[
+    \mathbb V := \{v\in L^2(\Omega) : \|v\|_{\mathbb V}<\infty \text{ and } v = 0 \text{ in } \Omega_{ext}\},
+\]
+where the energy norm $\|.\|_{\mathbb V}$ is given by $\|v\|_{\mathbb V}^2 := \|v\|_{L^2(\Omega)}^2 + |v|_{\mathbb V}^2$ with
+\[
+    |v|_{\mathbb V}^2 := \int_{\Omega}\int_{\Omega}
+    (u(x) - u(y))^2\gamma(x,y) dy dx \quad\text{and}\quad
+    \gamma(x,y) = \frac{a(x,y)}{|x-y|^{\frac{d+s(x)+s(y)}{2}}} .
+\]
+Clearly, the energy space $\mathbb V$ is a Hilbert space.
+
+Multiplying \eqref{eq:strong} with a test function $v\in \mathbb V$, and integrating the resulting equation over $\Omega$, we have
+  \begin{align*}
+        \int_{\Omega} \mathcal{A}_{\Omega}^s u(x) v(x) dx & = \int_{\Omega} f(x) v(x) dx.
+    \end{align*}
+Note that
+\begin{align}
+        \int_{\Omega} \mathcal{A}_{\Omega}^s u(x) v(x) dx & = \int_{\Omega} \kappa^{2s(x)} u(x) v(x) dx +2\int_{\Omega}\int_{\Omega}(u(x)-u(y))\gamma(x,y) v(x) dy dx
+    \end{align}
+and by the switching the variables and noting that $\gamma(x,y)$ is symmetric
+\begin{align}
+        \int_{\Omega} \mathcal{A}_{\Omega}^s u(x) v(x) dx & = \int_{\Omega_{int}} \kappa^{2s(x)} u(x) v(x) dx -2\int_{\Omega}\int_{\Omega}(u(x)-u(y))\gamma(x,y) v(y) dy dx.
+    \end{align}
+Summing these two equations, we obtain
+\begin{align}
+        \int_{\Omega} \mathcal{A}_{\Omega}^s u(x) v(x) dx & = \int_{\Omega_{int}} \kappa^{2s(x)} u(x) v(x) dx +\int_{\Omega}\int_{\Omega}(u(x)-u(y))(v(x)-v(y))\gamma(x,y)  dy dx\nonumber\\
+        &=: \mathcal{A}(u,v)
+    \end{align}
+The weak formulation reads as: find $u\in\mathbb V$ satisfying
+\begin{equation}\label{eq:weak}
+    \mathcal A(u,v) = \int_{\Omega_{int}} f v dx \quad \forall v\in \mathbb V.
+\end{equation}
+We note that since $s(x)$ is bounded from above and below, we can show that $\mathcal A(u,v)$ satisfies the Cauchy-Schwarz inequality and a Poincar\`{e}-type inequality, guaranteeing well-posedness of the weak problem.
+
+\subsection*{Finite Element Discretization}
+We consider a simplicial finite element mesh that discretizes both the interior and exterior polytope regions, $\Omega_{\text{in}}$ and $\Omega_{\text{ext}}$. Let $\mathcal{T} := \mathcal{T}(\Omega)$ denote the resulting triangulation of $\Omega$, which is assumed to be conformal along the boundary of $\Omega_{\text{in}}$, meaning that the interface $\overline{\Omega_{\text{in}}} \cap \overline{\Omega_{\text{ext}}}$ consists of faces from $\mathcal{T}$. This allows us to distinguish $\mathcal{T}^{\text{int}}$ and $\mathcal{T}^{\text{ext}}$ as the respective subdivisions of the interior and exterior domains.
+
+The set of vertices associated with $\mathcal{T}$ is denoted as $\mathcal{N} = \{ \mathbf{x}_i \}_{i=1}^{M}$. Among these, we label the first $N$ nodes (with $N < M$) as the interior nodes belonging to $\Omega_{\text{in}}$ and denote their collection as $\mathcal{N}^\circ$. The remaining nodes form the complement set, denoted by $\mathcal{N}^c = \mathcal{N} \setminus \mathcal{N}^\circ$.
+Let $\mathbb{V}(\mathcal{T}) \subset \mathbb{V}$ be the finite element space of continuous, piecewise linear functions defined over $\mathcal{T}$. For each node $\mathbf{x}_i \in \mathcal{N}$, we denote the corresponding nodal basis function by $\psi_i \in \mathbb{V}(\mathcal{T})$. Using this notation, the discrete solution can be expressed as  
+\[
+U(x) = \sum_{i=1}^{N} u_i \psi_i(x),
+\]  
+where the coefficient vector is given by $\underline{U} = (u_1, u_2, \dots, u_N)^T \in \mathbb{R}^{N}$. Similarly, the test function takes the form  
+\[
+V(x) = \sum_{i=1}^{N} v_i \psi_i(x),
+\]  
+with $\underline{V} = (v_1, v_2, \dots, v_N)^T \in \mathbb{R}^{N}$.  
+We define the support of each shape function $\psi_i$ as  
+\[
+\mathcal{S}_i := \bigcup_{\tau \in \mathcal{T}, \, \mathbf{x}_i \in \tau} \tau.
+\]  
+Additionally, the patch of a given element $\tau \in \mathcal{T}$ is defined as  
+\[
+\mathcal{S}_\tau := \bigcup_{\substack{\tau' \in \mathcal{T} \\ \tau \cap \tau' \neq \emptyset}} \tau'.
+\] 
+Then the discrete bilinear form is 
+\begin{align*}
+\mathcal{A}(U,V) = \sum_{\tau\in\mathcal T^{int}} \mathcal A_{\tau}^1(U,V)+ \sum_{\tau,\tau'\in\mathcal T} \mathcal A_{\tau,\tau'}^2(U,V) = \sum_{\tau \in \mathcal T^{int}} b_\tau(V) \qquad \forall V\in \mathbb V(\mathcal T),
+\end{align*}
+where 
+\begin{align}
+\label{eq:l-stiff}
+    \mathcal A_{\tau}^1(U,V) &:= \int_{\tau\in\mathcal T^{int}} \kappa^{2s(x)} U(x) V(x) dx, \\
+   \mathcal A_{\tau,\tau'}^2(U,V) & := \int_{\tau\in\mathcal T}\int_{\tau'\in\mathcal T} (U(x)-U(y))(V(x)-V(y))\gamma(x,y) dy dx, \\
+b_{\tau}(V) &:= \int_{\tau\in\mathcal T^{int}} f(x)
+V(x) dx.
+\end{align}
+The discrete bilinear form $\sum_{\tau,\tau'\in\mathcal T}\mathcal A_{\tau,\tau'}^2(U,V)$ is split into three components:
+\begin{align}
+\sum_{\tau,\tau'\in\mathcal T}\mathcal A_{\tau,\tau'}^2(U,V) = \!
+    \sum_{\substack{\tau \in \mathcal{T}^\text{int}, \tau'\in \mathcal{T} \\ \tau \cap \tau' \neq \emptyset}} \! \!
+    \mathcal{A}_{\tau,\tau'}^2(U,V) +
+    %
+    \sum_{\substack{ \tau,\tau'\in \mathcal{T}^\text{int} \\  \tau \cap \tau' = \emptyset}}  \! \! \mathcal{K}_{\tau,\tau'}(U,V) +
+    %
+    \sum_{\substack{\tau \in \mathcal{T}^\text{int}, \tau'\in \mathcal{T} \\ \tau \cap \tau' = \emptyset}} \! \!
+    \mathcal{M}_{\tau,\tau'}(U,V),
+\end{align}
+where:
+\begin{enumerate}[I)]
+\item The first term of the sum handles the singular integrals that arises when $\tau$ and $\tau'$ are not separated, i.e., share a vertex or an edge, or $\tau = \tau'$.
+\item The second term represents the effect of $\tau$ on all non-neighboring elements of the mesh. This component handles the remaining smooth part of the near-field as well as the far-field.
+
+\item The third term represents effects from all non-neighboring elements of the mesh (including elements in $\mathcal{T}^\text{ext}$) on $\tau$.
+\end{enumerate}
+
+
+%\section{scratch}
+%Consider the nonlocal flux:
+%\begin{align*}
+%Q^\beta u := -\kappa \nabla^\beta u(\mathbf{x}), \qquad \mathbf{x}\in \mathbb{R}^d, ~ \beta(\mathbf{x}) \in (0,1), ~\text{and}~ \kappa(\mathbf{x})>0,
+%\end{align*}
+%where 
+%\begin{align*}
+%\nabla^\beta u(\mathbf{x}) = C_{d,\beta}~\text{P.V.} \int_{\mathbb{R}^d} \frac{\mathbf{y}-\mathbf{x}}{|\mathbf{y}-\mathbf{x}|^{d+\beta + 1}}~u(\mathbf{y}) ~d\mathbf{y},
+%\end{align*}
+%where 
+%$$
+%C_{d,\beta}=\frac{2^{\beta} \Gamma\left(\frac{d+\beta+1}{2}\right)}{\pi^{d/2}\Gamma\left(\frac{1-\beta}{2}\right)}. 
+%$$
+%Then 
+%\begin{align*}
+%\nabla_x \cdot Q^\beta u(x) &= C_{d,\beta} \nabla_x \cdot \text{P.V.} \int_{\mathbb{R}^d} \frac{\mathbf{y}}{|\mathbf{y}|^{d+\beta + 1}}~u(\mathbf{y}+\mathbf{x}) ~d\mathbf{y}\\
+%&= C_{d,\beta} \text{P.V.} \int_{\mathbb{R}^d} \left\{ \nabla_x \cdot \left( \frac{\mathbf{y}}{|\mathbf{y}|^{d+\beta + 1}} \right) u(\mathbf{y}+\mathbf{x}) + \frac{\mathbf{y}}{|\mathbf{y}|^{d+\beta + 1}} \cdot \nabla_x u(\mathbf{y}+\mathbf{x}) \right\} d\mathbf{y}\\
+%&=C_{d,\beta} \text{P.V.} \int_{\mathbb{R}^d}  \frac{\mathbf{y}}{|\mathbf{y}|^{d+\beta + 1}} \cdot \nabla_x u(\mathbf{y}+\mathbf{x}) d\mathbf{y}\\
+%&=C_{d,\beta} \lim_{\epsilon \to 0} \int_{|y|>\epsilon}  \frac{\mathbf{y}}{|\mathbf{y}|^{d+\beta + 1}} \cdot \nabla_x u(\mathbf{y}+\mathbf{x}) d\mathbf{y}\\
+%&=C_{d,\beta} \int_{\mathbb{R}^d}  \frac{u(\mathbf{y}+\mathbf{x}) - u(\mathbf{x})}{|\mathbf{y}|^{d+\beta + 1}} d\mathbf{y} 
+%\end{align*}
+%since $\mathbf{y} \cdot \nabla u(\mathbf{y} + \mathbf{x}) = \mathbf{y} \cdot \nabla u(\mathbf{x}) + H_u(\mathbf{x})||\mathbf{y}||^2 + $ higher-order terms, and 
+%$
+%u(\mathbf{y} + \mathbf{x}) - u(\mathbf{x}) = \nabla u(\mathbf{x}) \cdot \mathbf{y} + \text{higher-order terms} 
+%$,
+%we have $\mathbf{y} \cdot \nabla u(\mathbf{y} + \mathbf{x}) = u(\mathbf{y} + \mathbf{x}) - u(\mathbf{x})+ \text{ higher-order terms } \times \chi_{|y|<\epsilon} $. 
+%
+%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%5
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+
+
+\bibliographystyle{siam}
+\begin{thebibliography}{99}
+\bibitem{nonloc}
+{\sc Q. Du, M. Gunzburger, R. B. Lehoucq, and K. Zhou}.
+    A nonlocal vector calculus, nonlocal volume-constrained problems, and nonlocal balance laws,
+{\it Math. Models Methods Appl. Sci.}, {\bf 23} (2013), pp. 493--540.
+\end{thebibliography}
+\end{document}
+
+
+

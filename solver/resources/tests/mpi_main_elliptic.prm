@@ -3,7 +3,7 @@
 set deal.II verbose level = 0
 
 subsection Constants
-  set kappa 	= 1.0
+  set kappa 	= 0.7
   set tau 	= 1.0
 end
 
@@ -21,12 +21,12 @@ end
 # Set the material atributes inside and outside of the ellipse.
 # Note that they could be any function expressions.
 subsection Material Attributes
-  set Ellipse inside diffusion expression  = 1.5899657726799696
-  set Ellipse inside order expresion       = 0.800334860632794
+  set Ellipse inside diffusion expression  = 1.65
+  set Ellipse inside order expresion       = 0.7
   set Ellipse inside rhs expression        = 20.0
   set Ellipse outside diffusion expression = 1.0
   set Ellipse outside order expression     = 0.9
-  set Ellipse outside rhs expression       = 20.0
+  set Ellipse outside rhs expression       = 0.0
 end
 
 # Once the variable order is defined, please specify an upper 
@@ -122,6 +122,6 @@ subsection Triangulation settings
   set Boundary mapping degree      = 1
   set Domain type                  = ellipse
   set Nonlocal boundary condition  = false
-  set Number of global refinements = 1
+  set Number of global refinements = 2
 end
 ###########################################################

@@ -62,24 +62,15 @@ VariableFD<dim>::operator()(double *x, double *y) const
 
   if (dist_px_py != 0)
     {
-      const double power =
-        (prm->fractional_power.value(px) + prm->fractional_power.value(py)) /
-        2.0;
-      const double pi2 = pow(M_PI, dim/2.);
-      double abs_x = px.norm();
-      double abs_y = py.norm();
-      double gamma_term = gsl_sf_gamma(power);
-      double bessel_order = dim/2. - power;
-      double bessel_x = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
-      double bessel_y = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
-      double term = pow(2.0, 1. - (dim/2. + power));
-      double w_i =  term / (pi2 * gamma_term) *
-                   pow(abs_y, 2. * power) * bessel_y;
-      double w_j = term / (pi2 * gamma_term) *
-                   pow(abs_x, 2. * power) * bessel_x;
-
-      const double coe = sqrt(w_i * w_j);
-      return coe / pow(dist_px_py, dim + 2.0 * power);
+      const double power = prm->fractional_power.value(px) + prm->fractional_power.value(py) ;
+      const double pi2 = pow(M_PI, dim/2.0);
+      double dppower = (dim + power)/2.0;
+      double gamma_term = gsl_sf_gamma(-power/2.0);
+      double bessel_order = dppower;
+      double bessel_xy = gsl_sf_bessel_Knu(bessel_order, prm->constants.kappa * dist_px_py);
+      double term = pow(2.0, 1.0 - (dim - power)/2.0) * pow(prm->constants.kappa, dppower);
+      double w_xy =  term / (pi2 * gamma_term) * bessel_xy;
+      return w_xy / pow(dist_px_py, dppower);
     }
   else
     {
@@ -126,7 +117,6 @@ VariableFD<dim>::operator()(int ind_x, int ind_y) const
                       const auto   q_x     = quad_points[qx_index];
                       const double power_x = power_values[qx_index];
                       const double JxW_x   = quad_weights[qx_index];
-                      double abs_x = q_x.norm();
 
                       for (unsigned int qy = 0; qy < q_size; ++qy)
                         {
@@ -140,22 +130,16 @@ VariableFD<dim>::operator()(int ind_x, int ind_y) const
                           const double JxW_y   = quad_weights[qy_index];
 
                           
-                          
-                          double abs_y = q_y.norm();
-                          double gamma_term = gsl_sf_gamma((power_x + power_y)/2.);
-                          double bessel_order = dim/2. - (power_x + power_y)/2.;
-                          double bessel_x = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
-                          double bessel_y = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
-                          double term = pow(2.0, 1. - (dim/2. + (power_x + power_y)/2.));
-                          double w_i =  term / (pi2 * gamma_term) *
-                                       pow(abs_y, power_x + power_y) * bessel_y;
-                          double w_j = term / (pi2 * gamma_term) *
-                                       pow(abs_x, power_x + power_y) * bessel_x;
-
-                          const double coe = sqrt(w_i * w_j);
-                          res +=
-                            JxW_x * JxW_y * coe * u_x * u_y /
-                            pow(q_x.distance(q_y), dim + power_x + power_y);
+                          double power = power_x + power_y;
+                          double dppower = (dim+power)/2.0;
+                          double distance_x_y = q_x.distance(q_y);
+                          double gamma_term = gsl_sf_gamma(-power/2.0);
+                          double bessel_order = dppower;
+                          double bessel_xy = gsl_sf_bessel_Knu(bessel_order, prm->constants.kappa * distance_x_y);
+                          double term = pow(2.0, 1.0 - (dim - power)/2.0) * pow(prm->constants.kappa, dppower);
+                          double w_xy =  term / (pi2 * gamma_term) * bessel_xy;
+                          res += JxW_x * JxW_y * w_xy * u_x * u_y /
+                            pow(distance_x_y, dppower);
                         }
                     }
                 }
@@ -185,24 +169,15 @@ VariableQuadFD<dim>::operator()(double *x, double *y) const
 
   if (dist_px_py != 0)
     {
-      const double power =
-        (prm->fractional_power.value(px) + prm->fractional_power.value(py)) /
-        2.0;
+      const double power =prm->fractional_power.value(px)+prm->fractional_power.value(py);
       const double pi2 = pow(M_PI, dim/2.);
-      double abs_x = px.norm();
-      double abs_y = py.norm();
-      double gamma_term = gsl_sf_gamma(power);
-      double bessel_order = dim/2. - power;
-      double bessel_x = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
-      double bessel_y = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
-      double term = pow(2.0, 1. - (dim/2. + power));
-      double w_i =  term / (pi2 * gamma_term) *
-                   pow(abs_y, 2. * power) * bessel_y;
-      double w_j = term / (pi2 * gamma_term) *
-                   pow(abs_x, 2. * power) * bessel_x;
-
-      const double coe = sqrt(w_i * w_j);
-      return coe / pow(dist_px_py, dim + 2.0 * power);
+      double dppower = (dim + power)/2.0;
+      double gamma_term = gsl_sf_gamma(-power/2.0);
+      double bessel_order = dppower;
+      double bessel_xy = gsl_sf_bessel_Knu(bessel_order, prm->constants.kappa * dist_px_py);
+      double term = pow(2.0, 1. - (dim - power)/2.0) * pow(prm->constants.kappa, dppower);
+      double w_xy =  term / (pi2 * gamma_term) * bessel_xy;
+      return w_xy / pow(dist_px_py, dppower);
     }
   else
     {
@@ -225,24 +200,16 @@ VariableQuadFD<dim>::operator()(
 
       if (dist_px_py != 0)
         {
-          const double power = (prm->fractional_power.value(px) +
-                                prm->fractional_power.value(py)) /
-                               2.0;
-          const double pi2 = pow(M_PI, dim/2.);
-          double abs_x = px.norm();
-          double abs_y = py.norm();
-          double gamma_term = gsl_sf_gamma(power);
-          double bessel_order = dim/2. - power;
-          double bessel_x = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
-          double bessel_y = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
-          double term = pow(2.0, 1. - (dim/2. + power));
-          double w_i =  term / (pi2 * gamma_term) *
-                       pow(abs_y, 2. * power) * bessel_y;
-          double w_j = term / (pi2 * gamma_term) *
-                       pow(abs_x, 2. * power) * bessel_x;
-
-          const double coe = sqrt(w_i * w_j);
-          return coe / pow(dist_px_py, dim + 2.0 * power);
+          const double power = prm->fractional_power.value(px) +
+                                prm->fractional_power.value(py);
+          const double pi2 = pow(M_PI, dim/2.0);
+          double dppower = (dim + power)/2.0;
+          double gamma_term = gsl_sf_gamma(-power/2.0);
+          double bessel_order = dppower;
+          double bessel_xy = gsl_sf_bessel_Knu(bessel_order, prm->constants.kappa * dist_px_py);
+          double term = pow(2.0, 1. - (dim - power)/2.0) * pow(prm->constants.kappa, dppower);
+          double w_xy =  term / (pi2 * gamma_term) * bessel_xy;
+          return w_xy / pow(dist_px_py, dppower);
         }
       else
         {

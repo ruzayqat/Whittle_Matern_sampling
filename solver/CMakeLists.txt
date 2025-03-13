@@ -26,11 +26,11 @@ set(PROJECT_NAME integral-fractional-diffusion)
 include(CheckCXXCompilerFlag)
 CHECK_CXX_COMPILER_FLAG("-std=c++11" COMPILER_SUPPORTS_CXX11)
 
-# if(COMPILER_SUPPORTS_CXX11)
-#     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wl,--no-as-needed -O3 -L//usr/local/lib/openmpi/lib -Wl,-rpath,/usr/local/lib/openmpi/lib -lopen-pal -std=c++11 -std=c++14")
-# else()
-#     message(STATUS "The compiler ${CMAKE_CXX_COMPILER} has no C++11 support. Please use a different C++ compiler.")
-# endif()
+if(COMPILER_SUPPORTS_CXX11)
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wl,--no-as-needed -O3 -L//usr/local/lib/openmpi/lib -Wl,-rpath,/usr/local/lib/openmpi/lib -lopen-pal -std=c++11 -std=c++14")
+else()
+    message(STATUS "The compiler ${CMAKE_CXX_COMPILER} has no C++11 support. Please use a different C++ compiler.")
+endif()
 
 # find deal.II 9.4
 FIND_PACKAGE(deal.II 9.4.0 REQUIRED

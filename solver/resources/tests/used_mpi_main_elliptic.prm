@@ -17,12 +17,12 @@ subsection Constant Order Parameters
   set Sinc quadrature spacing = 0.3
 end
 subsection Constants
-  set kappa = 1.0
+  set kappa = 0.8
   set tau   = 1.0
 end
 subsection Diffusion Function
   set Function constants  = centx = 0.6, centy = 0.6, major_r = 0.2, minor_r = 0.1, alpha = 0.7
-  set Function expression = sqrt(((x-0.582347)*cos(1.994535)-(y-0.447387)*sin(1.994535))^2/(0.143043^2)+((x-0.582347)*sin(1.994535)+(y-0.447387)*cos(1.994535))^2/(0.120000^2) < 1.0)?1.5899657726799696:1.0
+  set Function expression = sqrt(((x-0.582347)*cos(1.994535)-(y-0.447387)*sin(1.994535))^2/(0.143043^2)+((x-0.582347)*sin(1.994535)+(y-0.447387)*cos(1.994535))^2/(0.120000^2) < 1.0)?1.65:1.0
   set Variable names      = x,y,t
 end
 subsection Ellipse Parameters
@@ -50,7 +50,7 @@ subsection Fractional Power Derivative Function
 end
 subsection Fractional Power Function
   set Function constants  = centx = 0.6, centy = 0.6, major_r = 0.2, minor_r = 0.1, alpha = 0.7
-  set Function expression = sqrt(((x-0.582347)*cos(1.994535)-(y-0.447387)*sin(1.994535))^2/(0.143043^2)+((x-0.582347)*sin(1.994535)+(y-0.447387)*cos(1.994535))^2/(0.120000^2) < 1.0)?0.800334860632794:0.9
+  set Function expression = sqrt(((x-0.582347)*cos(1.994535)-(y-0.447387)*sin(1.994535))^2/(0.143043^2)+((x-0.582347)*sin(1.994535)+(y-0.447387)*cos(1.994535))^2/(0.120000^2) < 1.0)?0.7:0.9
   set Variable names      = x,y,t
 end
 subsection HMatrix Settings
@@ -59,12 +59,12 @@ subsection HMatrix Settings
   set N interpolation points   = 10
 end
 subsection Material Attributes
-  set Ellipse inside diffusion expression  = 1.5899657726799696
-  set Ellipse inside order expresion       = 0.800334860632794
+  set Ellipse inside diffusion expression  = 1.65
+  set Ellipse inside order expresion       = 0.7
   set Ellipse inside rhs expression        = 20.0
   set Ellipse outside diffusion expression = 1.0
   set Ellipse outside order expression     = 0.9
-  set Ellipse outside rhs expression       = 20.0
+  set Ellipse outside rhs expression       = 0.0
 end
 subsection Multigrid Settings
   set Coarse solver absolute tolerance = 1e-10
@@ -82,12 +82,12 @@ subsection Quadrature Settings
 end
 subsection Right Hand Side Function
   set Function constants  = centx = 0.6, centy = 0.6, major_r = 0.2, minor_r = 0.1, alpha = 0.7
-  set Function expression = sqrt(((x-0.582347)*cos(1.994535)-(y-0.447387)*sin(1.994535))^2/(0.143043^2)+((x-0.582347)*sin(1.994535)+(y-0.447387)*cos(1.994535))^2/(0.120000^2) < 1.0)?20.0:20.0
+  set Function expression = sqrt(((x-0.582347)*cos(1.994535)-(y-0.447387)*sin(1.994535))^2/(0.143043^2)+((x-0.582347)*sin(1.994535)+(y-0.447387)*cos(1.994535))^2/(0.120000^2) < 1.0)?20.0:0.0
   set Variable names      = x,y,t
 end
 subsection Triangulation settings
   set Boundary mapping degree      = 1
   set Domain type                  = ellipse
   set Nonlocal boundary condition  = false
-  set Number of global refinements = 1
+  set Number of global refinements = 2
 end

@@ -459,15 +459,14 @@ MPIVariableOrder<dim>::assemble_system()
                 const double      weight = quad_values[quad_count + q];
                 const Point<dim> &x_q    = fe_values.quadrature_point(q);
                 const double      k2s    = pow(prm->constants.kappa,
-                                       2 * prm->fractional_power.value(x_q));
+                                          2 * prm->fractional_power.value(x_q));
                 for (unsigned int i = 0; i < n_dofs_per_cell; ++i)
                   {
                     const double u = fe_values.shape_value(i, q);
                     for (unsigned int j = 0; j < n_dofs_per_cell; ++j)
                       {
                         const double v = fe_values.shape_value(j, q);
-                        local_mass(i, j) +=
-                          u * v * weight * JxW + u * v * k2s * JxW;
+                        local_mass(i, j) += u * v * JxW *(weight +  k2s);
                       }
                   }
               }
