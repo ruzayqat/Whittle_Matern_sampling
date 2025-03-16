@@ -582,7 +582,7 @@ MPIVariableOrder<dim>::assemble_system()
     entry_generator,
     prm->hmatrix_parameters.n_slices,
     handle);
-  serial_dof_handler.clear();
+  // serial_dof_handler.clear();
 
 
   BasisTree complete_tree;
@@ -957,7 +957,8 @@ MPIVariableOrder<dim>::compute_random_rhs()
   Vector<double> serial_rhs;
   if (rank == 0)
     {
-      random_generator.initialize(serial_dof_handler, mapping);
+      if (!random_generator.is_initialized())
+        random_generator.initialize(serial_dof_handler, mapping);
       serial_rhs.reinit(serial_dof_handler.n_dofs());
       random_generator.get_serial_random_rhs(serial_rhs);
     }

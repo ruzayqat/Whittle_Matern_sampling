@@ -26,6 +26,12 @@ namespace dealii
       void
       get_serial_random_rhs(Vector<double> &rhs);
 
+      bool
+      is_initialized() const
+      {
+        return n_active_dofs > 0;
+      }
+
     private:
       std::default_random_engine       generator;
       std::normal_distribution<double> distribution;

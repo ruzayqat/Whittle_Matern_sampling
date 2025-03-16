@@ -33,6 +33,7 @@ run_multigrid()
 int
 main(int argc, char *argv[])
 {
+<<<<<<< HEAD
 // #ifdef DEBUG
 //   // if (argc > 2)
 //   {
@@ -43,6 +44,18 @@ main(int argc, char *argv[])
 //       };
 //   }
 // #endif
+=======
+#ifdef DEBUG
+  // if (argc > 2)
+  {
+    std::cout << "PID: " << ::getpid() << " -- Waiting for [Enter]"
+              << std::endl;
+    if (std::cin.get() == '\n')
+      {
+      };
+  }
+#endif
+>>>>>>> ce3252c (fix)
 
   try
     {
