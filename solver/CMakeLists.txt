@@ -52,22 +52,24 @@ include_directories(${THRUST_DIR})
 FIND_PACKAGE(Gmsh REQUIRED)
 include_directories(${GMSH_INCLUDE_DIR})
 
-# setup google tests
-option(PROJECT_ENABLE_TESTS "Enable tests." ON)
-
-if(PROJECT_ENABLE_TESTS AND DEBUG)
-    enable_testing()
-
-    find_package(GTest REQUIRED)
-    include_directories(${GTEST_INCLUDE_DIR})
-endif()
 
 include_directories("${CMAKE_CURRENT_SOURCE_DIR}/include/")
 add_subdirectory(source source)
 
-if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests AND PROJECT_ENABLE_TESTS AND DEBUG)
+# setup google tests
+option(PROJECT_ENABLE_TESTS "Enable tests." ON)
+
+if(PROJECT_ENABLE_TESTS)
+    enable_testing()
+
+    find_package(GTest REQUIRED)
+    include_directories(${GTEST_INCLUDE_DIR})
+
     add_subdirectory(tests tests)
+    message(STATUS "GTests enabled.")
 endif()
+
+
 
 # additional target to perform clang-format ####################################
 find_program(CLANG_FORMAT NAMES "clang-format")

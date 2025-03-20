@@ -1,5 +1,5 @@
 # Parameter file generated with 
-# DEAL_II_PACKAGE_VERSION = 9.5.1
+# DEAL_II_PACKAGE_VERSION = 9.6.0-rc1
 set deal.II verbose level = 0
 subsection CG Solver Settings
   set Absolute tolerance = 1e-7
@@ -8,17 +8,17 @@ subsection CG Solver Settings
   set Relevant tolerance = 0.0001
 end
 subsection Coefficient Function
-  set Function constants  = 
-  set Function expression = 1
+  set Function constants  = s = 0.7, dim = 2
+  set Function expression = s * pow(2., 2 * s - 1) * 0.90863873285329 / (pi * 2.991568987687591)
   set Variable names      = x,y,t
 end
 subsection Constant Order Parameters
-  set Order                   = 0.3
+  set Order                   = 0.5
   set Sinc quadrature spacing = 0.5
 end
 subsection Constants
-  set kappa = 0.9
-  set tau   = 0.6
+  set kappa = 1
+  set tau   = 1
 end
 subsection Diffusion Function
   set Function constants  = 
@@ -27,12 +27,12 @@ subsection Diffusion Function
 end
 subsection Fast Multiple Method Settings
   set Admissiblility parameter       = 1.
-  set N interpolation points         = 10
+  set N interpolation points         = 8
   set Number of bodies per each leaf = 64
 end
 subsection Fractional Order Range Settings
-  set Max order = 0.9
-  set Min order = 0.5
+  set Max order = 0.7
+  set Min order = 0.7
 end
 subsection Fractional Power Derivative Function
   set Function constants  = 
@@ -40,14 +40,14 @@ subsection Fractional Power Derivative Function
   set Variable names      = x,y,t
 end
 subsection Fractional Power Function
-  set Function constants  = centx = -0.25, centy = 0.25, suppx = 1.0, suppy = 1.0
-  set Function expression = (abs(x-centx) < 0.25 && abs(y-centy) < 0.25)? 0.5 : 0.7
+  set Function constants  = 
+  set Function expression = 0.7
   set Variable names      = x,y,t
 end
 subsection HMatrix Settings
   set Admissiblility parameter = 1.
   set Leaf size                = 64
-  set N interpolation points   = 10
+  set N interpolation points   = 8
 end
 subsection Multigrid Settings
   set Coarse solver absolute tolerance = 1e-13
@@ -65,12 +65,12 @@ subsection Quadrature Settings
 end
 subsection Right Hand Side Function
   set Function constants  = 
-  set Function expression = (abs(x)<1 && abs(y)<1)? 20.0 : 0.
+  set Function expression = if(sqrt(x^2+y^2)<1.,1.,0)
   set Variable names      = x,y,t
 end
 subsection Triangulation settings
   set Boundary mapping degree      = 1
-  set Domain type                  = cube
+  set Domain type                  = disk
   set Nonlocal boundary condition  = false
   set Number of global refinements = 1
 end

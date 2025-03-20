@@ -11,6 +11,7 @@ set(_sources
 	dealii_utilities.cc
 	variable_kernel.cc
 	mg_tools.cc
+	singular_integral_tools.cc
 )
 
 set(_mpi_sources
@@ -25,6 +26,7 @@ set(_mpi_sources
 	mg_tools.cc
 	gmsh_ellipse.cc
 	spde_utilities.cc
+	singular_integral_tools.cc
 )
 
 file(GLOB_RECURSE _headers ../include/*.h)

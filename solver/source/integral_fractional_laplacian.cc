@@ -34,9 +34,11 @@
 #include <iostream>
 
 #include "FractionalVO/be_integration.h"
+#include "FractionalVO/singular_integral_tools.h"
 
 
 using namespace dealii;
+
 
 namespace
 {
@@ -303,6 +305,7 @@ IntegralFractionalLaplacian<dim>::assemble_system_one_cell(
   std::vector<types::global_dof_index> local_dofs_i(dofs_per_cell_i);
   std::vector<types::global_dof_index> local_dofs_j(dofs_per_cell_j);
   const auto                          &cell_i = scratch.cell_i;
+
 
 
   cell_i->get_dof_indices(local_dofs_i);
@@ -623,7 +626,7 @@ IntegralFractionalLaplacian<dim>::disjoint_cells_assembler(
           // double check here for evaluation of the quad point i or j
           // for the fractional power function
           const double kernel =
-            coe / pow(quad_j.distance(quad_i), (dim + s_i + s_j)/2.0);
+            coe / pow(quad_j.distance(quad_i), (dim + s_i + s_j) / 2.0);
 
           for (unsigned int k = 0; k < dofs_per_cell * 2; ++k)
             {
@@ -764,7 +767,7 @@ IntegralFractionalLaplacian<dim>::vertex_shared_cells_assembler(
         const double kernel1 = pow(xi_q[qxi][0], 3. - 2. * power_q_1) *
                                eta_q[qeta][1] /
                                pow(i_cell_q_1[qeta].distance(j_cell_q_1[qeta]),
-                                   dim/2.0 +  power_q_1) *
+                                   dim / 2.0 + power_q_1) *
                                coe1;
 
         std::vector<double> psi_q_k_1(be1.n());
@@ -791,7 +794,7 @@ IntegralFractionalLaplacian<dim>::vertex_shared_cells_assembler(
         const double kernel2 = pow(xi_q[qxi][0], 3. - 2. * power_q_2) *
                                eta_q[qeta][1] /
                                pow(i_cell_q_2[qeta].distance(j_cell_q_2[qeta]),
-                                   dim/2.0 +  power_q_2) *
+                                   dim / 2.0 + power_q_2) *
                                coe2;
 
         std::vector<double> psi_q_k_2(be2.n());
@@ -958,7 +961,7 @@ IntegralFractionalLaplacian<dim>::edge_shared_cells_assembler(
         const double kernel1 = pow(xi_q[qxi][0], 3. - 2. * power_q_1) *
                                jacobian_q_1 /
                                pow(i_cell_q_1[qeta].distance(j_cell_q_1[qeta]),
-                                   dim/2.0 + power_q_1) *
+                                   dim / 2.0 + power_q_1) *
                                coe1;
 
         for (unsigned int k = 0; k < be1.n(); ++k)
@@ -980,7 +983,7 @@ IntegralFractionalLaplacian<dim>::edge_shared_cells_assembler(
         const double kernel2 = pow(xi_q[qxi][0], 3. - 2. * power_q_2) *
                                jacobian_q_2 /
                                pow(i_cell_q_2[qeta].distance(j_cell_q_2[qeta]),
-                                  dim/2.0 +  power_q_2) *
+                                   dim / 2.0 + power_q_2) *
                                coe2;
 
         for (unsigned int k = 0; k < be2.n(); ++k)
@@ -1002,7 +1005,7 @@ IntegralFractionalLaplacian<dim>::edge_shared_cells_assembler(
         const double kernel3 = pow(xi_q[qxi][0], 3. - 2. * power_q_3) *
                                jacobian_q_3 /
                                pow(i_cell_q_3[qeta].distance(j_cell_q_3[qeta]),
-                                   dim/2.0 + power_q_3) *
+                                   dim / 2.0 + power_q_3) *
                                coe3;
 
         for (unsigned int k = 0; k < be3.n(); ++k)
@@ -1024,7 +1027,7 @@ IntegralFractionalLaplacian<dim>::edge_shared_cells_assembler(
         const double kernel4 = pow(xi_q[qxi][0], 3. - 2. * power_q_4) *
                                jacobian_q_4 /
                                pow(i_cell_q_4[qeta].distance(j_cell_q_4[qeta]),
-                                   dim/2.0 + power_q_4) *
+                                   dim / 2.0 + power_q_4) *
                                coe4;
 
         for (unsigned int k = 0; k < be4.n(); ++k)
@@ -1046,7 +1049,7 @@ IntegralFractionalLaplacian<dim>::edge_shared_cells_assembler(
         const double kernel5 = pow(xi_q[qxi][0], 3. - 2. * power_q_5) *
                                jacobian_q_5 /
                                pow(i_cell_q_5[qeta].distance(j_cell_q_5[qeta]),
-                                   dim/2.0 + power_q_5) *
+                                   dim / 2.0 + power_q_5) *
                                coe5;
 
         for (unsigned int k = 0; k < be5.n(); ++k)
@@ -1227,7 +1230,7 @@ IntegralFractionalLaplacian<dim>::cell_shared_cells_assembler(
           (coe1 * jacobian_q_1 * pow(xi_q[qxi][0], 3. - 2. * power_q_1) *
            pow(eta_q[qeta][0], 2. - 2. * power_q_1)) /
           ((2 - 2. * powers) *
-           pow((unit_q_1[qeta] * B).norm(), dim/2.0 + power_q_1));
+           pow((unit_q_1[qeta] * B).norm(), dim / 2.0 + power_q_1));
 
         for (unsigned int k = 0; k < be1.n(); ++k)
           for (unsigned int l = 0; l < be1.n(); ++l)
@@ -1275,7 +1278,7 @@ IntegralFractionalLaplacian<dim>::cell_shared_cells_assembler(
           (coe2 * jacobian_q_2 * pow(xi_q[qxi][0], 3. - 2. * power_q_2) *
            pow(eta_q[qeta][0], 2. - 2. * power_q_2)) /
           ((2 - 2. * powers) *
-           pow((unit_q_2[qeta] * B).norm(), dim/2.0 + power_q_2));
+           pow((unit_q_2[qeta] * B).norm(), dim / 2.0 + power_q_2));
 
         for (unsigned int k = 0; k < be2.n(); ++k)
           for (unsigned int l = 0; l < be2.n(); ++l)
@@ -1322,7 +1325,7 @@ IntegralFractionalLaplacian<dim>::cell_shared_cells_assembler(
           (coe3 * jacobian_q_3 * pow(xi_q[qxi][0], 3. - 2. * power_q_3) *
            pow(eta_q[qeta][0], 2. - 2. * power_q_3)) /
           ((2 - 2. * powers) *
-           pow((unit_q_3[qeta] * B).norm(), dim/2.0+ power_q_3));
+           pow((unit_q_3[qeta] * B).norm(), dim / 2.0 + power_q_3));
 
         for (unsigned int k = 0; k < be3.n(); ++k)
           for (unsigned int l = 0; l < be3.n(); ++l)

@@ -47,9 +47,9 @@
 #include "FractionalVO/dealii_utilities.h"
 #include "FractionalVO/h2opus_wrappers.h"
 #include "FractionalVO/mg_tools.h"
+#include "FractionalVO/singular_integral_tools.h"
 #include "FractionalVO/variable_kernel.h"
 #include <h2opus/distributed/distributed_geometric_construction.cuh>
-
 
 using namespace dealii;
 
@@ -66,7 +66,6 @@ MPIVariableOrder<dim>::MPIVariableOrder(
   , mapping(FE_SimplexP<dim>(1))
   , serial_dof_handler(serial_triangulation)
   , hmatrix(0)
-  , random_generator()
   , timer(mpi_communicator,
           pcout,
           TimerOutput::summary,
@@ -435,8 +434,7 @@ MPIVariableOrder<dim>::assemble_system()
   FEValues<dim> fe_values(mapping,
                           fe,
                           quadrature_formula,
-                          update_values | update_JxW_values |
-                            update_quadrature_points);
+                          update_values | update_JxW_values);
   unsigned int  n_dofs_per_cell = fe.dofs_per_cell;
   far_field_matrix              = 0;
   FullMatrix<double> local_mass(n_dofs_per_cell, n_dofs_per_cell);
@@ -455,18 +453,16 @@ MPIVariableOrder<dim>::assemble_system()
 
             for (unsigned int q = 0; q < quadrature_formula.size(); ++q)
               {
-                const double      JxW    = fe_values.JxW(q);
-                const double      weight = quad_values[quad_count + q];
-                const Point<dim> &x_q    = fe_values.quadrature_point(q);
-                const double      k2s    = pow(prm->constants.kappa,
-                                          2 * prm->fractional_power.value(x_q));
+                const double JxW    = fe_values.JxW(q);
+                const double weight = quad_values[quad_count + q];
                 for (unsigned int i = 0; i < n_dofs_per_cell; ++i)
                   {
                     const double u = fe_values.shape_value(i, q);
                     for (unsigned int j = 0; j < n_dofs_per_cell; ++j)
                       {
                         const double v = fe_values.shape_value(j, q);
-                        local_mass(i, j) += u * v * JxW *(weight +  k2s);
+
+                        local_mass(i, j) += u * v * weight * JxW;
                       }
                   }
               }
@@ -496,20 +492,45 @@ MPIVariableOrder<dim>::assemble_system()
   // Assemble the near field matrix
   near_field_matrix = 0;
 
-  for (auto cell_i : dof_handler.active_cell_iterators())
-    if (cell_i->is_locally_owned() && cell_i->material_id() != 1)
+  VariableKernelFD<dim> kernel(prm);
+
+  FullMatrix<double> local_system_xy(n_dofs_per_cell, n_dofs_per_cell);
+  FullMatrix<double> local_system_yx(n_dofs_per_cell, n_dofs_per_cell);
+  FullMatrix<double> local_system_xx(n_dofs_per_cell, n_dofs_per_cell);
+  FullMatrix<double> local_system_yy(n_dofs_per_cell, n_dofs_per_cell);
+
+
+  std::vector<types::global_dof_index> local_dofs_left(n_dofs_per_cell);
+  std::vector<types::global_dof_index> local_dofs_right(n_dofs_per_cell);
+
+  std::array<unsigned int, 2 * dim> q_order;
+  for (unsigned int i = 0; i < 2 * dim; ++i)
+    q_order[i] = 7;
+  q_order[0] = 3;
+
+  const auto duffy_quad =
+    SingularIntegralTools::get_duffy_quadrature_collection<dim>(
+      q_order, prm->fractional_order_parameters.max_order);
+
+  hp::FECollection<dim>      fe_collection(fe);
+  hp::MappingCollection<dim> mapping_collection(mapping);
+  hp::FEValues<dim>          hp_fe_v_left(mapping_collection,
+                                 fe_collection,
+                                 duffy_quad.first,
+                                 update_values | update_quadrature_points |
+                                   update_JxW_values);
+  hp::FEValues<dim>          hp_fe_v_right(mapping_collection,
+                                  fe_collection,
+                                  duffy_quad.second,
+                                  update_values | update_quadrature_points |
+                                    update_JxW_values);
+  for (auto cell_left : dof_handler.active_cell_iterators())
+    if (cell_left->is_locally_owned() && cell_left->material_id() != 1)
       {
-        UpdateFlags update_flags =
-          update_values | update_quadrature_points | update_JxW_values;
-        FDAssembler::CellAssemblingScratchData<dim> scratch(
-          prm, mapping, fe, quadrature_formula, update_flags, cell_i);
-        FDAssembler::PerTaskData<dim> task(6);
         std::set<typename DoFHandler<dim>::active_cell_iterator>
-                                             level_one_patch_iterators;
-        const unsigned int                   n_dofs_per_cell = fe.dofs_per_cell;
-        std::vector<types::global_dof_index> dof_indices(n_dofs_per_cell);
-        cell_i->get_dof_indices(dof_indices);
-        for (const auto ind : dof_indices)
+          level_one_patch_iterators;
+        cell_left->get_dof_indices(local_dofs_left);
+        for (const auto ind : local_dofs_left)
           {
             auto vertex_patch =
               vertex_to_cell_dof_map[locally_relevant_dofs.index_within_set(
@@ -518,12 +539,119 @@ MPIVariableOrder<dim>::assemble_system()
                                              vertex_patch.end());
           }
 
-        for (const auto &cell_j : level_one_patch_iterators)
-          {
-            near_field_assemble_system_one_cell(cell_j, scratch, task);
-            near_field_copy_local_to_global(task);
-          }
+        for (const auto &cell_right : level_one_patch_iterators)
+          if (cell_right->material_id() != 1)
+            {
+              cell_right->get_dof_indices(local_dofs_right);
+              const unsigned int quad_index =
+                SingularIntegralTools::get_quadrature_collection_index<dim>(
+                  cell_left, cell_right);
+
+              hp_fe_v_left.reinit(cell_left, quad_index, 0, 0);
+              hp_fe_v_right.reinit(cell_right, quad_index, 0, 0);
+
+              const auto &fe_v_left  = hp_fe_v_left.get_present_fe_values();
+              const auto &fe_v_right = hp_fe_v_right.get_present_fe_values();
+
+              const std::vector<Point<dim>> &right_q_points =
+                fe_v_right.get_quadrature_points();
+              const std::vector<Point<dim>> &left_q_points =
+                fe_v_left.get_quadrature_points();
+
+              unsigned int n_q_points = right_q_points.size();
+
+              local_system_xx = 0;
+              local_system_yy = 0;
+              local_system_xy = 0;
+              local_system_yx = 0;
+
+              for (unsigned int q = 0; q < n_q_points; ++q)
+                {
+                  const double JxW = fe_v_left.JxW(q) * fe_v_right.JxW(q);
+                  const double kernel_value =
+                    kernel.kernel_value(left_q_points[q], right_q_points[q]);
+
+                  // contributions from the left triangle
+                  for (unsigned int i = 0; i < n_dofs_per_cell; ++i)
+                    {
+                      const double phi_i_x = fe_v_left.shape_value(i, q);
+                      const double phi_i_y = fe_v_right.shape_value(i, q);
+                      for (unsigned int j = 0; j < n_dofs_per_cell; ++j)
+                        {
+                          const double phi_j_x = fe_v_left.shape_value(j, q);
+                          const double phi_j_y = fe_v_right.shape_value(j, q);
+                          local_system_xx(i, j) +=
+                            (phi_i_x * phi_j_x) * kernel_value * JxW;
+
+                          local_system_yy(i, j) +=
+                            (phi_i_y * phi_j_y) * kernel_value * JxW;
+                        }
+                    }
+
+                  for (unsigned int i = 0; i < n_dofs_per_cell; ++i)
+                    {
+                      const double phi_i_x = fe_v_left.shape_value(i, q);
+                      for (unsigned int j = 0; j < n_dofs_per_cell; ++j)
+                        {
+                          const double phi_j_y = fe_v_right.shape_value(j, q);
+
+                          local_system_xy(i, j) +=
+                            -(phi_i_x * phi_j_y) * kernel_value * JxW;
+
+                          local_system_yx(j, i) +=
+                            -(phi_i_x * phi_j_y) * kernel_value * JxW;
+                        }
+                    }
+                }
+              near_field_constraints.distribute_local_to_global(
+                local_system_xx, local_dofs_left, near_field_matrix);
+              near_field_constraints.distribute_local_to_global(
+                local_system_yy, local_dofs_right, near_field_matrix);
+              near_field_constraints.distribute_local_to_global(
+                local_system_xy,
+                local_dofs_left,
+                local_dofs_right,
+                near_field_matrix);
+              near_field_constraints.distribute_local_to_global(
+                local_system_yx,
+                local_dofs_right,
+                local_dofs_left,
+                near_field_matrix);
+            }
       }
+
+
+  // for (auto cell_i : dof_handler.active_cell_iterators())
+  //   if (cell_i->is_locally_owned() && cell_i->material_id() != 1)
+  //     {
+  //       UpdateFlags update_flags =
+  //         update_values | update_quadrature_points | update_JxW_values;
+  //       FDAssembler::CellAssemblingScratchData<dim> scratch(
+  //         prm, mapping, fe, quadrature_formula, update_flags, cell_i);
+  //       FDAssembler::PerTaskData<dim> task(6);
+  //       std::set<typename DoFHandler<dim>::active_cell_iterator>
+  //                                            level_one_patch_iterators;
+  //       const unsigned int                   n_dofs_per_cell =
+  //       fe.dofs_per_cell; std::vector<types::global_dof_index>
+  //       dof_indices(n_dofs_per_cell); cell_i->get_dof_indices(dof_indices);
+  //       for (const auto ind : dof_indices)
+  //         {
+  //           auto vertex_patch =
+  //             vertex_to_cell_dof_map[locally_relevant_dofs.index_within_set(
+  //               ind)];
+  //           level_one_patch_iterators.insert(vertex_patch.begin(),
+  //                                            vertex_patch.end());
+  //         }
+
+  //       for (const auto &cell_j : level_one_patch_iterators)
+  //         {
+  //           near_field_assemble_system_one_cell(cell_j, scratch, task);
+  //           near_field_copy_local_to_global(task);
+  //         }
+  //     }
+
+
+
   near_field_matrix.compress(VectorOperation::add);
   pcout << "NEAR FIELD NORM: " << near_field_matrix.frobenius_norm()
         << std::endl;
@@ -582,7 +710,7 @@ MPIVariableOrder<dim>::assemble_system()
     entry_generator,
     prm->hmatrix_parameters.n_slices,
     handle);
-  // serial_dof_handler.clear();
+  serial_dof_handler.clear();
 
 
   BasisTree complete_tree;
@@ -947,32 +1075,6 @@ MPIVariableOrder<dim>::assemble_complement()
 
 template <int dim>
 void
-MPIVariableOrder<dim>::compute_random_rhs()
-{
-  rhs = 0;
-  // first compute the rhs hand side vector on rank 0
-
-  int rank = Utilities::MPI::this_mpi_process(mpi_communicator);
-
-  Vector<double> serial_rhs;
-  if (rank == 0)
-    {
-      if (!random_generator.is_initialized())
-        random_generator.initialize(serial_dof_handler, mapping);
-      serial_rhs.reinit(serial_dof_handler.n_dofs());
-      random_generator.get_serial_random_rhs(serial_rhs);
-    }
-  MPI_Barrier(mpi_communicator);
-  auto distributed_map = GridTools::compute_distributed_serial_map<dim>(
-    dof_handler, serial_dof_handler, fe, locally_owned_dofs, mpi_communicator);
-  GridTools::scatter_serial_vector_to_distributed_vector(serial_rhs,
-                                                         rhs,
-                                                         locally_owned_dofs,
-                                                         distributed_map);
-}
-
-template <int dim>
-void
 MPIVariableOrder<dim>::compute_rhs()
 {
   rhs = 0;
@@ -1068,7 +1170,6 @@ MPIVariableOrder<dim>::vmult(TrilinosWrappers::MPI::Vector       &dst,
   h2opusDestroyDistributedHandle(handle);
 }
 
-
 template <int dim>
 void
 MPIVariableOrder<dim>::Tvmult(TrilinosWrappers::MPI::Vector       &dst,
@@ -1103,104 +1204,111 @@ MPIVariableOrder<dim>::output_results() const
   pcout << "Write distributed solution file: solution_00.pvtu" << std::endl;
 
   // get serial solution
-  TrilinosWrappers::MPI::Vector distributed_dof_to_dof_map(locally_owned_dofs,
-                                                           mpi_communicator);
+  // TrilinosWrappers::MPI::Vector
+  // distributed_dof_to_dof_map(locally_owned_dofs,
+  //                                                          mpi_communicator);
 
-  const unsigned int rank = Utilities::MPI::this_mpi_process(mpi_communicator);
-  MPI_Barrier(mpi_communicator);
+  // const unsigned int rank =
+  // Utilities::MPI::this_mpi_process(mpi_communicator);
+  // MPI_Barrier(mpi_communicator);
 
-  for (auto cell : dof_handler.active_cell_iterators())
-    if (cell->is_locally_owned())
-      {
-        std::vector<types::global_dof_index> dof_indices(fe.dofs_per_cell);
-        cell->get_dof_indices(dof_indices);
-        for (auto cell_serial : serial_dof_handler.active_cell_iterators())
-          if (cell_serial->subdomain_id() == rank &&
-              cell_serial->center().distance(cell->center()) < 1e-4)
-            {
-              std::vector<types::global_dof_index> serial_dof_indices(
-                fe.dofs_per_cell);
-              cell_serial->get_dof_indices(serial_dof_indices);
+  // for (auto cell : dof_handler.active_cell_iterators())
+  //   if (cell->is_locally_owned())
+  //     {
+  //       std::vector<types::global_dof_index> dof_indices(fe.dofs_per_cell);
+  //       cell->get_dof_indices(dof_indices);
+  //       for (auto cell_serial : serial_dof_handler.active_cell_iterators())
+  //         if (cell_serial->subdomain_id() == rank &&
+  //             cell_serial->center().distance(cell->center()) < 1e-4)
+  //           {
+  //             std::vector<types::global_dof_index> serial_dof_indices(
+  //               fe.dofs_per_cell);
+  //             cell_serial->get_dof_indices(serial_dof_indices);
 
-              for (const auto i : cell->vertex_indices())
-                for (const auto j : cell_serial->vertex_indices())
-                  if (cell->vertex(i).distance(cell_serial->vertex(j)) < 1e-4)
-                    {
-                      distributed_dof_to_dof_map[dof_indices[i]] =
-                        (double)serial_dof_indices[j];
-                    }
-              break;
-            }
-      }
+  //             for (const auto i : cell->vertex_indices())
+  //               for (const auto j : cell_serial->vertex_indices())
+  //                 if (cell->vertex(i).distance(cell_serial->vertex(j)) <
+  //                 1e-4)
+  //                   {
+  //                     distributed_dof_to_dof_map[dof_indices[i]] =
+  //                       (double)serial_dof_indices[j];
+  //                   }
+  //             break;
+  //           }
+  //     }
 
-  distributed_dof_to_dof_map.compress(VectorOperation::insert);
+  // distributed_dof_to_dof_map.compress(VectorOperation::insert);
 
-  Vector<double> distributed_map(distributed_dof_to_dof_map);
-  Vector<double> distributed_solution(solution);
+  // Vector<double> distributed_map(distributed_dof_to_dof_map);
+  // Vector<double> distributed_solution(solution);
 
-  if (rank == 0)
-    {
-      Vector<double> serial_solution(distributed_solution.size());
+  // if (rank == 0)
+  //   {
+  //     Vector<double> serial_solution(distributed_solution.size());
 
-      for (unsigned int i = 0; i < distributed_solution.size(); ++i)
-        serial_solution[(unsigned int)distributed_map[i]] =
-          distributed_solution[i];
+  //     for (unsigned int i = 0; i < distributed_solution.size(); ++i)
+  //       serial_solution[(unsigned int)distributed_map[i]] =
+  //         distributed_solution[i];
 
-      DataOut<dim> data_out;
-      data_out.attach_dof_handler(serial_dof_handler);
-      data_out.add_data_vector(serial_solution, "solution");
-      data_out.build_patches(mapping);
-      std::ofstream output("serial_solution.vtu");
-      data_out.write_vtu(output);
+  //     AssertThrow(serial_dof_handler.n_dofs() > 0,
+  //                 ExcMessage("Serial DoFHandler is reset."));
 
-      pcout << "Write serial solution file: serial_solution.vtu" << std::endl;
+  //     DataOut<dim> data_out;
+  //     data_out.attach_dof_handler(serial_dof_handler);
+  //     data_out.add_data_vector(serial_solution, "solution");
+  //     data_out.build_patches(mapping);
+  //     std::ofstream output("serial_solution.vtu");
+  //     data_out.write_vtu(output);
 
-      std::ofstream node_file;
-      node_file.open("node.txt");
-      {
-        const auto &vertices = serial_triangulation.get_vertices();
-        node_file << vertices.size() << std::endl;
-        for (const auto &p : vertices)
-          {
-            for (unsigned int d = 0; d < dim; ++d)
-              node_file << std::setprecision(16) << p[d] << "  ";
-            node_file << std::endl;
-          }
-      }
-      node_file.close();
+  //     pcout << "Write serial solution file: serial_solution.vtu" <<
+  //     std::endl;
 
-      pcout << "Write node file: node.txt" << std::endl;
+  //     std::ofstream node_file;
+  //     node_file.open("node.txt");
+  //     {
+  //       const auto &vertices = serial_triangulation.get_vertices();
+  //       node_file << vertices.size() << std::endl;
+  //       for (const auto &p : vertices)
+  //         {
+  //           for (unsigned int d = 0; d < dim; ++d)
+  //             node_file << std::setprecision(16) << p[d] << "  ";
+  //           node_file << std::endl;
+  //         }
+  //     }
+  //     node_file.close();
 
-      std::ofstream solution_file;
-      solution_file.open("solution.txt");
-      {
-        H2OpusWrappers::KernelFEM h2opus_operator(serial_dof_handler);
-        std::vector<dealii::types::global_dof_index> v_to_d_map =
-          h2opus_operator.get_vertex_to_dof_map();
-        solution_file << serial_solution.size() << std::endl;
-        for (unsigned int i = 0; i < serial_solution.size(); ++i)
-          solution_file << std::setprecision(16)
-                        << serial_solution[v_to_d_map[i]] << std::endl;
-      }
-      solution_file.close();
+  //     pcout << "Write node file: node.txt" << std::endl;
 
-      pcout << "Write serial solution file: solution.txt" << std::endl;
+  //     std::ofstream solution_file;
+  //     solution_file.open("solution.txt");
+  //     {
+  //       H2OpusWrappers::KernelFEM<dim> h2opus_operator(serial_dof_handler);
+  //       std::vector<dealii::types::global_dof_index> v_to_d_map =
+  //         h2opus_operator.get_vertex_to_dof_map();
+  //       solution_file << serial_solution.size() << std::endl;
+  //       for (unsigned int i = 0; i < serial_solution.size(); ++i)
+  //         solution_file << std::setprecision(16)
+  //                       << serial_solution[v_to_d_map[i]] << std::endl;
+  //     }
+  //     solution_file.close();
 
-      std::ofstream element_file;
-      element_file.open("element.txt");
-      {
-        element_file << serial_triangulation.n_active_cells() << std::endl;
-        for (const auto &cell : serial_triangulation.active_cell_iterators())
-          {
-            for (const auto v : cell->vertex_indices())
-              element_file << cell->vertex_index(v) << "  ";
-            element_file << std::endl;
-          }
-      }
-      element_file.close();
+  //     pcout << "Write serial solution file: solution.txt" << std::endl;
 
-      pcout << "Write element file: element.txt" << std::endl;
-    }
+  //     std::ofstream element_file;
+  //     element_file.open("element.txt");
+  //     {
+  //       element_file << serial_triangulation.n_active_cells() << std::endl;
+  //       for (const auto &cell : serial_triangulation.active_cell_iterators())
+  //         {
+  //           for (const auto v : cell->vertex_indices())
+  //             element_file << cell->vertex_index(v) << "  ";
+  //           element_file << std::endl;
+  //         }
+  //     }
+  //     element_file.close();
+
+  //     pcout << "Write element file: element.txt" << std::endl;
+  //   }
 }
 
 
@@ -1372,7 +1480,7 @@ MPIVariableOrder<dim>::run()
   compute_rhs();
   assemble_system();
   solve();
-  output_results();
+  // output_results();
 }
 
 
@@ -1819,7 +1927,7 @@ VOMultigridSolver<dim>::post_process()
   // operators[max_level].make_grid();
   // const auto &fe = operators[max_level].get_fe();
   // operators[max_level].get_dof_handler().distribute_dofs(fe);
-  operators[max_level].output_results();
+  // operators[max_level].output_results();
 }
 
 
