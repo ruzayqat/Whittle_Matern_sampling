@@ -66,6 +66,7 @@ MPIVariableOrder<dim>::MPIVariableOrder(
   , mapping(FE_SimplexP<dim>(1))
   , serial_dof_handler(serial_triangulation)
   , hmatrix(0)
+  , random_generator()
   , timer(mpi_communicator,
           pcout,
           TimerOutput::summary,
@@ -620,38 +621,6 @@ MPIVariableOrder<dim>::assemble_system()
             }
       }
 
-
-  // for (auto cell_i : dof_handler.active_cell_iterators())
-  //   if (cell_i->is_locally_owned() && cell_i->material_id() != 1)
-  //     {
-  //       UpdateFlags update_flags =
-  //         update_values | update_quadrature_points | update_JxW_values;
-  //       FDAssembler::CellAssemblingScratchData<dim> scratch(
-  //         prm, mapping, fe, quadrature_formula, update_flags, cell_i);
-  //       FDAssembler::PerTaskData<dim> task(6);
-  //       std::set<typename DoFHandler<dim>::active_cell_iterator>
-  //                                            level_one_patch_iterators;
-  //       const unsigned int                   n_dofs_per_cell =
-  //       fe.dofs_per_cell; std::vector<types::global_dof_index>
-  //       dof_indices(n_dofs_per_cell); cell_i->get_dof_indices(dof_indices);
-  //       for (const auto ind : dof_indices)
-  //         {
-  //           auto vertex_patch =
-  //             vertex_to_cell_dof_map[locally_relevant_dofs.index_within_set(
-  //               ind)];
-  //           level_one_patch_iterators.insert(vertex_patch.begin(),
-  //                                            vertex_patch.end());
-  //         }
-
-  //       for (const auto &cell_j : level_one_patch_iterators)
-  //         {
-  //           near_field_assemble_system_one_cell(cell_j, scratch, task);
-  //           near_field_copy_local_to_global(task);
-  //         }
-  //     }
-
-
-
   near_field_matrix.compress(VectorOperation::add);
   pcout << "NEAR FIELD NORM: " << near_field_matrix.frobenius_norm()
         << std::endl;
@@ -1070,6 +1039,33 @@ MPIVariableOrder<dim>::assemble_complement()
                 }
       }
   complement_matrix.compress(VectorOperation::add);
+}
+
+
+template <int dim>
+void
+MPIVariableOrder<dim>::compute_random_rhs()
+{
+  rhs = 0;
+  // first compute the rhs hand side vector on rank 0
+
+  int rank = Utilities::MPI::this_mpi_process(mpi_communicator);
+
+  Vector<double> serial_rhs;
+  if (rank == 0)
+    {
+      if (!random_generator.is_initialized())
+        random_generator.initialize(serial_dof_handler, mapping);
+      serial_rhs.reinit(serial_dof_handler.n_dofs());
+      random_generator.get_serial_random_rhs(serial_rhs);
+    }
+  MPI_Barrier(mpi_communicator);
+  auto distributed_map = GridTools::compute_distributed_serial_map<dim>(
+    dof_handler, serial_dof_handler, fe, locally_owned_dofs, mpi_communicator);
+  GridTools::scatter_serial_vector_to_distributed_vector(serial_rhs,
+                                                         rhs,
+                                                         locally_owned_dofs,
+                                                         distributed_map);
 }
 
 

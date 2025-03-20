@@ -34,6 +34,7 @@
 
 #include "FractionalVO/local_assembler.h"
 #include "FractionalVO/parameter.h"
+#include "FractionalVO/spde_utilities.h"
 
 template <int dim>
 class MPIVariableOrder : public dealii::Subscriptor
@@ -60,6 +61,14 @@ public:
     setup_system();
     compute_rhs();
     assemble_system();
+  }
+
+  void
+  run_random_rhs()
+  {
+    make_grid();
+    setup_system();
+    compute_random_rhs();
   }
 
   dealii::TimerOutput &
@@ -195,6 +204,9 @@ public:
   compute_rhs();
 
   void
+  compute_random_rhs();
+
+  void
   assemble_system();
 
   void
@@ -245,6 +257,8 @@ protected:
 
   std::vector<unsigned int> serial_parallel_cell_index_map;
   std::vector<unsigned int> serial_cell_subdomain_ids;
+
+  dealii::spde::RandomVectorGenerator<dim> random_generator;
 
   dealii::TimerOutput timer;
 
