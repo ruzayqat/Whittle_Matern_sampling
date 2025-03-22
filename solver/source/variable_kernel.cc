@@ -16,7 +16,8 @@ VariableKernelFD<dim>::VariableKernelFD(
 
 template <int dim>
 double
-VariableKernelFD<dim>::kernel_value(const Point<dim> &px, const Point<dim> &py)
+VariableKernelFD<dim>::kernel_value(const Point<dim> &px,
+                                    const Point<dim> &py) const
 {
   const Tensor<1, dim> R = px - py;
   const double         power =
@@ -36,13 +37,12 @@ VariableFD<dim>::VariableFD(const DoFHandler<dim>                     &dh,
   , prm(prm)
   , mapping(dh.get_fe())
   , quad(quad)
+  , kernel(prm)
 {
   unsigned int n_quad_points =
     dh.get_triangulation().n_active_cells() * quad.size();
   quad_points.resize(n_quad_points);
   quad_weights.reinit(n_quad_points);
-  diff_values.reinit(n_quad_points);
-  power_values.reinit(n_quad_points);
 
   FEValues<dim> fev(dh.get_fe(),
                     quad,
@@ -55,10 +55,6 @@ VariableFD<dim>::VariableFD(const DoFHandler<dim>                     &dh,
         {
           quad_points[index_start + q]  = fev.quadrature_point(q);
           quad_weights[index_start + q] = fev.JxW(q);
-          diff_values[index_start + q] =
-            prm->diffusion.value(quad_points[index_start + q]);
-          power_values[index_start + q] =
-            prm->fractional_power.value(quad_points[index_start + q]);
         }
     }
 }
@@ -77,13 +73,7 @@ VariableFD<dim>::operator()(double *x, double *y) const
 
   if (dist_px_py != 0)
     {
-      const double power =
-        (prm->fractional_power.value(px) + prm->fractional_power.value(py)) /
-        2.0;
-      const double coe =
-        sqrt(prm->diffusion.value(px) * prm->diffusion.value(py)) *
-        prm->coefficient.value(Point<dim>());
-      return coe / pow(dist_px_py, dim + 2.0 * power);
+      return kernel.kernel_value(px, py);
     }
   else
     {
@@ -104,8 +94,7 @@ VariableFD<dim>::operator()(int ind_x, int ind_y) const
   auto  px_patches = this->vertex_to_cell_map[ind_x];
   auto  py_patches = this->vertex_to_cell_map[ind_y];
 
-  double       res = 0;
-  const double coe = prm->coefficient.value(Point<dim>());
+  double res = 0;
 
   for (const auto &cell_x : px_patches)
     if (cell_x->material_id() != 1)
@@ -128,10 +117,8 @@ VariableFD<dim>::operator()(int ind_x, int ind_y) const
 
                       const double u_x =
                         fe.shape_value(local_ind_x, quad.point(qx));
-                      const auto   q_x     = quad_points[qx_index];
-                      const double coe_x   = diff_values[qx_index];
-                      const double power_x = power_values[qx_index];
-                      const double JxW_x   = quad_weights[qx_index];
+                      const auto   q_x   = quad_points[qx_index];
+                      const double JxW_x = quad_weights[qx_index];
 
                       for (unsigned int qy = 0; qy < q_size; ++qy)
                         {
@@ -140,15 +127,13 @@ VariableFD<dim>::operator()(int ind_x, int ind_y) const
 
                           const double u_y =
                             fe.shape_value(local_ind_y, quad.point(qy));
-                          const auto   q_y     = quad_points[qy_index];
-                          const double coe_y   = diff_values[qy_index];
-                          const double power_y = power_values[qy_index];
-                          const double JxW_y   = quad_weights[qy_index];
+                          const auto   q_y   = quad_points[qy_index];
+                          const double JxW_y = quad_weights[qy_index];
 
-                          res +=
-                            coe * JxW_x * JxW_y * sqrt(coe_x * coe_y) * u_x *
-                            u_y /
-                            pow(q_x.distance(q_y), dim + power_x + power_y);
+                          const double kernel_value =
+                            kernel.kernel_value(q_x, q_y);
+
+                          res += kernel_value * u_x * u_y * JxW_x * JxW_y;
                         }
                     }
                 }
@@ -162,6 +147,7 @@ template <int dim>
 VariableQuadFD<dim>::VariableQuadFD(
   const std::shared_ptr<TestParameters<dim>> prm)
   : prm(prm)
+  , kernel(prm)
 {}
 
 template <int dim>
@@ -178,13 +164,7 @@ VariableQuadFD<dim>::operator()(double *x, double *y) const
 
   if (dist_px_py != 0)
     {
-      const double power =
-        (prm->fractional_power.value(px) + prm->fractional_power.value(py)) /
-        2.0;
-      const double coe =
-        sqrt(prm->diffusion.value(px) * prm->diffusion.value(py)) *
-        prm->coefficient.value(Point<dim>());
-      return coe / pow(dist_px_py, dim + 2.0 * power);
+      return kernel.kernel_value(px, py);
     }
   else
     {
@@ -207,13 +187,7 @@ VariableQuadFD<dim>::operator()(
 
       if (dist_px_py != 0)
         {
-          const double power = (prm->fractional_power.value(px) +
-                                prm->fractional_power.value(py)) /
-                               2.0;
-          const double coe =
-            sqrt(prm->diffusion.value(px) * prm->diffusion.value(py)) *
-            prm->coefficient.value(Point<dim>());
-          return coe / pow(dist_px_py, dim + 2.0 * power);
+          return kernel.kernel_value(px, py);
         }
       else
         {

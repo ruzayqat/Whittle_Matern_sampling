@@ -16,7 +16,8 @@ public:
   VariableKernelFD(const std::shared_ptr<TestParameters<dim>> prm);
 
   double
-  kernel_value(const dealii::Point<dim> &px, const dealii::Point<dim> &py);
+  kernel_value(const dealii::Point<dim> &px,
+               const dealii::Point<dim> &py) const;
 
 
 private:
@@ -55,8 +56,8 @@ private:
   dealii::Quadrature<dim>                    quad;
   std::vector<dealii::Point<dim>>            quad_points;
   dealii::Vector<double>                     quad_weights;
-  dealii::Vector<double>                     diff_values;
-  dealii::Vector<double>                     power_values;
+
+  VariableKernelFD<dim> kernel;
 };
 
 
@@ -79,4 +80,5 @@ public:
 
 private:
   const std::shared_ptr<TestParameters<dim>> prm;
+  VariableKernelFD<dim>                      kernel;
 };
