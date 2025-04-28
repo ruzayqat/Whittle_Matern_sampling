@@ -132,8 +132,8 @@ namespace dealii
               active_mass_matrix(active_i, active_j) = entry->value();
             }
         }
-      // std::cout << " Matrix norm: " << active_mass_matrix.frobenius_norm()
-      //           << std::endl;
+      std::cout << " Matrix norm: " << active_mass_matrix.frobenius_norm()
+                << std::endl;
       // do the cholesky factorization
       std::cout << "   Doing Cholesky factorization ...\n";
       cholesky.cholesky(active_mass_matrix);

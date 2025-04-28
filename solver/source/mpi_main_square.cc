@@ -77,7 +77,7 @@ main(int argc, char *argv[])
         {
           MPIVariableOrder<dim> problem(prm);
 
-          problem.run();
+          problem.run_disk();
           problem.get_timer().print_summary();
         }
     }

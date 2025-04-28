@@ -10,6 +10,11 @@ subsection CG Solver Settings
   set Precondition type  = identity
 end
 
+subsection Constants
+  set kappa = 0.3
+  set tau   = 1
+end
+
 
 subsection Multigrid Settings
   set Min level                         = 1
@@ -39,19 +44,19 @@ end
 
 subsection Coefficient Function
   set Function constants  = s = 0.7, dim = 2
-  set Function expression = s * pow(2., 2 * s - 1) * 0.90863873285329 / (pi * 2.991568987687591)
+  set Function expression = 1
   set Variable names      = x,y,t
 end
 
 
 subsection Fractional Order Range Settings
-  set Max order = 0.7
-  set Min order = 0.7
+  set Max order = 0.4
+  set Min order = 0.4
 end
 
 subsection Fractional Power Function
   set Function constants  =
-  set Function expression = 0.7
+  set Function expression = 0.4
   set Variable names      = x,y,t
 end
 
@@ -101,7 +106,7 @@ end
 
 subsection Triangulation settings
   set Boundary mapping degree      = 1
-  set Number of global refinements = 2
+  set Number of global refinements = 4
   set Domain type                  = disk
   set Nonlocal boundary condition  = false
 end

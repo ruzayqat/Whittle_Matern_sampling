@@ -67,9 +67,10 @@ public:
     {
       prm.enter_subsection("Constants");
       {
-        prm.add_parameter("kappa",
-                          kappa,
-                          "controls the corelation range of the random field W");
+        prm.add_parameter(
+          "kappa",
+          kappa,
+          "controls the corelation range of the random field W");
         prm.add_parameter("tau",
                           tau,
                           "parameter related to the variance of solution u");
@@ -319,6 +320,7 @@ public:
 
   dealii::Functions::ParsedFunction<dim> diffusion;
   dealii::Functions::ParsedFunction<dim> fractional_power;
+  dealii::Functions::ParsedFunction<dim> kappa;
   dealii::Functions::ParsedFunction<dim> fractional_power_derivative;
   dealii::Functions::ParsedFunction<dim> coefficient;
   dealii::Functions::ParsedFunction<dim> rhs;
@@ -327,7 +329,7 @@ public:
   initialize(const std::string &inputFileName  = "parameters.prm",
              const std::string &outputFileName = "");
 
-  TriangulationParameters      triangulation_parameters;  
+  TriangulationParameters      triangulation_parameters;
   Constants                    constants;
   QuadratureRules              quadrature_rules;
   HMatrixParameters            hmatrix_parameters;

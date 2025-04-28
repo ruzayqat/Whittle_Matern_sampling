@@ -435,7 +435,8 @@ MPIVariableOrder<dim>::assemble_system()
   FEValues<dim> fe_values(mapping,
                           fe,
                           quadrature_formula,
-                          update_values | update_JxW_values);
+                          update_values | update_JxW_values |
+                            update_quadrature_points);
   unsigned int  n_dofs_per_cell = fe.dofs_per_cell;
   far_field_matrix              = 0;
   FullMatrix<double> local_mass(n_dofs_per_cell, n_dofs_per_cell);
@@ -456,6 +457,11 @@ MPIVariableOrder<dim>::assemble_system()
               {
                 const double JxW    = fe_values.JxW(q);
                 const double weight = quad_values[quad_count + q];
+
+                const double kappa = prm->constants.kappa;
+                const double power =
+                  prm->fractional_power.value(fe_values.quadrature_point(q));
+
                 for (unsigned int i = 0; i < n_dofs_per_cell; ++i)
                   {
                     const double u = fe_values.shape_value(i, q);
@@ -463,7 +469,8 @@ MPIVariableOrder<dim>::assemble_system()
                       {
                         const double v = fe_values.shape_value(j, q);
 
-                        local_mass(i, j) += u * v * weight * JxW;
+                        local_mass(i, j) +=
+                          u * v * (weight + std::pow(kappa, 2 * power)) * JxW;
                       }
                   }
               }
@@ -679,7 +686,7 @@ MPIVariableOrder<dim>::assemble_system()
     entry_generator,
     prm->hmatrix_parameters.n_slices,
     handle);
-  serial_dof_handler.clear();
+  // serial_dof_handler.clear();
 
 
   BasisTree complete_tree;
@@ -1401,68 +1408,69 @@ MPIVariableOrder<dim>::run_disk()
   solve();
   output_results();
 
-  const double power = prm->fractional_power.value(Point<dim>());
-  const double coe =
-    pow(2, -2. * power) / (std::tgamma(1 + power) * std::tgamma(1 + power));
-  std::function<double(const Point<dim> &)> test_sol_function =
-    [&coe, &power](const Point<dim> &p) {
-      if (p.norm() < 1)
-        return coe * pow(1 - p.norm() * p.norm(), power);
-      else
-        return 0.;
-    };
+  // const double power = prm->fractional_power.value(Point<dim>());
+  // const double coe =
+  //   pow(2, -2. * power) / (std::tgamma(1 + power) * std::tgamma(1 + power));
+  // std::function<double(const Point<dim> &)> test_sol_function =
+  //   [&coe, &power](const Point<dim> &p) {
+  //     if (p.norm() < 1)
+  //       return coe * pow(1 - p.norm() * p.norm(), power);
+  //     else
+  //       return 0.;
+  //   };
 
-  TrilinosWrappers::MPI::Vector locally_relevant_solution(locally_owned_dofs,
-                                                          locally_relevant_dofs,
-                                                          mpi_communicator);
-  locally_relevant_solution = solution;
-  auto sol_function =
-    std::make_shared<ScalarFunctionFromFunctionObject<dim>>(test_sol_function);
-  Vector<float> difference_per_cell_l2(triangulation.n_active_cells());
-  VectorTools::integrate_difference(mapping,
-                                    dof_handler,
-                                    locally_relevant_solution,
-                                    *sol_function,
-                                    difference_per_cell_l2,
-                                    QWitherdenVincentSimplex<dim>(2),
-                                    VectorTools::L2_norm);
-  double error = VectorTools::compute_global_error(triangulation,
-                                                   difference_per_cell_l2,
-                                                   VectorTools::L2_norm);
+  // TrilinosWrappers::MPI::Vector locally_relevant_solution(locally_owned_dofs,
+  //                                                         locally_relevant_dofs,
+  //                                                         mpi_communicator);
+  // locally_relevant_solution = solution;
+  // auto sol_function =
+  //   std::make_shared<ScalarFunctionFromFunctionObject<dim>>(test_sol_function);
+  // Vector<float> difference_per_cell_l2(triangulation.n_active_cells());
+  // VectorTools::integrate_difference(mapping,
+  //                                   dof_handler,
+  //                                   locally_relevant_solution,
+  //                                   *sol_function,
+  //                                   difference_per_cell_l2,
+  //                                   QWitherdenVincentSimplex<dim>(2),
+  //                                   VectorTools::L2_norm);
+  // double error = VectorTools::compute_global_error(triangulation,
+  //                                                  difference_per_cell_l2,
+  //                                                  VectorTools::L2_norm);
 
-  pcout << " L2 error: " << error << std::endl;
+  // pcout << " L2 error: " << error << std::endl;
 
 
-  QWitherdenVincentSimplex<dim> err_quad(2);
+  // QWitherdenVincentSimplex<dim> err_quad(2);
 
-  FEValues<dim> fe_v(mapping,
-                     fe,
-                     err_quad,
-                     update_values | update_quadrature_points |
-                       update_JxW_values);
+  // FEValues<dim> fe_v(mapping,
+  //                    fe,
+  //                    err_quad,
+  //                    update_values | update_quadrature_points |
+  //                      update_JxW_values);
 
-  double              energy_error_by_processor = 0;
-  std::vector<double> quad_solution_values(err_quad.size());
-  for (auto &cell : dof_handler.active_cell_iterators())
-    if (cell->is_locally_owned() && cell->material_id() != 1)
-      {
-        fe_v.reinit(cell);
-        fe_v.get_function_values(locally_relevant_solution,
-                                 quad_solution_values);
-        for (unsigned int q = 0; q < err_quad.size(); ++q)
-          {
-            const auto   qpoint   = fe_v.quadrature_point(q);
-            const double f_quad   = prm->rhs.value(qpoint);
-            const double sol_quad = sol_function->value(qpoint);
-            const double JxW      = fe_v.JxW(q);
-            energy_error_by_processor +=
-              f_quad * (sol_quad - quad_solution_values[q]) * JxW;
-          }
-      }
-  pcout << " Energy error: "
-        << sqrt(
-             Utilities::MPI::sum(energy_error_by_processor, mpi_communicator))
-        << std::endl;
+  // double              energy_error_by_processor = 0;
+  // std::vector<double> quad_solution_values(err_quad.size());
+  // for (auto &cell : dof_handler.active_cell_iterators())
+  //   if (cell->is_locally_owned() && cell->material_id() != 1)
+  //     {
+  //       fe_v.reinit(cell);
+  //       fe_v.get_function_values(locally_relevant_solution,
+  //                                quad_solution_values);
+  //       for (unsigned int q = 0; q < err_quad.size(); ++q)
+  //         {
+  //           const auto   qpoint   = fe_v.quadrature_point(q);
+  //           const double f_quad   = prm->rhs.value(qpoint);
+  //           const double sol_quad = sol_function->value(qpoint);
+  //           const double JxW      = fe_v.JxW(q);
+  //           energy_error_by_processor +=
+  //             f_quad * (sol_quad - quad_solution_values[q]) * JxW;
+  //         }
+  //     }
+  // pcout << " Energy error: "
+  //       << sqrt(
+  //            Utilities::MPI::sum(energy_error_by_processor,
+  //            mpi_communicator))
+  //       << std::endl;
 }
 
 
@@ -1476,7 +1484,7 @@ MPIVariableOrder<dim>::run()
   compute_rhs();
   assemble_system();
   solve();
-  // output_results();
+  output_results();
 }
 
 

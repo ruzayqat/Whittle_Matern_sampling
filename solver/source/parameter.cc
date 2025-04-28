@@ -11,6 +11,7 @@ template <int dim>
 TestParameters<dim>::TestParameters()
   : diffusion(1)
   , fractional_power(1)
+  , kappa(1)
   , fractional_power_derivative(dim)
   , coefficient(1)
   , rhs(1)
@@ -35,6 +36,10 @@ TestParameters<dim>::TestParameters()
 
   this->enter_subsection("Fractional Power Derivative Function");
   fractional_power_derivative.declare_parameters(*this, dim);
+  this->leave_subsection();
+
+  this->enter_subsection("Kappa Function");
+  kappa.declare_parameters(*this, dim);
   this->leave_subsection();
 
   this->enter_subsection("Coefficient Function");

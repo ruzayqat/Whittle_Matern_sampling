@@ -12,6 +12,7 @@
 #include <gsl/gsl_sf_bessel.h>
 #include <gsl/gsl_sf_gamma.h>
 
+
 namespace FDAssembler
 {
   using namespace dealii;
@@ -189,7 +190,6 @@ namespace FDAssembler
       {
         const auto   quad_i = scratch.fev_i.quadrature_point(qi);
         const auto   JxW_i  = scratch.fev_i.JxW(qi);
-        const double diff_i = prm->diffusion.value(quad_i);
         const double s_i    = prm->fractional_power.value(quad_i);
         double       abs_x  = quad_i.norm();
 
@@ -198,7 +198,6 @@ namespace FDAssembler
             const auto   quad_j       = scratch.fev_j.quadrature_point(qj);
             const auto   JxW_j        = scratch.fev_j.JxW(qj);
             const double s_j          = prm->fractional_power.value(quad_j);
-            const double diff_j       = prm->diffusion.value(quad_j);
             double       abs_y        = quad_j.norm();
             double       gamma_term   = gsl_sf_gamma((s_i + s_j) / 2.0);
             double       bessel_order = (dim - s_i - s_j) / 2.0;
@@ -1029,13 +1028,18 @@ namespace FDAssembler
     for (unsigned int q = 0; q < quad_theta.size(); ++q)
       q_theta[q][0] = 2. * numbers::PI * quad_theta.point(q)[0];
 
+    const double power = prm->fractional_power.value(Point<dim>());
+    const double kappa = prm->constants.kappa;
+
+    const double coe = std::pow(2.0, 1. - dim / 2. + power) *
+                       std::pow(kappa, dim / 2 + power) /
+                       std::pow(numbers::PI, dim / 2) / gsl_sf_gamma(-power);
+
     for (unsigned int qx = 0; qx < n_quad_x; ++qx)
       {
-        const auto   q_x   = scratch.fev.quadrature_point(qx);
-        const auto   JxW   = scratch.fev.JxW(qx);
-        const auto   power = prm->fractional_power.value(q_x);
-        const double coe   = prm->coefficient.value(q_x);
-        double       psi   = 0;
+        const auto q_x = scratch.fev.quadrature_point(qx);
+        const auto JxW = scratch.fev.JxW(qx);
+        double     psi = 0;
         for (unsigned int qtheta = 0; qtheta < quad_theta.size(); ++qtheta)
           {
             const double polar_sum = q_x[0] * cos(q_theta[qtheta][0]) +
@@ -1043,8 +1047,21 @@ namespace FDAssembler
             const double rho =
               sqrt(polar_sum * polar_sum + radius_square - q_x.square()) -
               polar_sum;
-            psi += 1. / (pow(rho, 2. * power) * (2 * power)) *
+            const double bessel_I_positive =
+              gsl_sf_bessel_Inu(power, kappa * rho);
+            const double bessel_I_negative =
+              gsl_sf_bessel_Knu(power, kappa * rho) * sin(power * numbers::PI) /
+                numbers::PI * 2.0 +
+              bessel_I_positive;
+
+            psi += coe * 0.5 * pow(rho, -power) / kappa *
+                   (bessel_I_negative * gsl_sf_gamma(power) *
+                      gsl_sf_gamma(1 - power) +
+                    bessel_I_positive * gsl_sf_gamma(-power) *
+                      gsl_sf_gamma(1 + power)) *
                    quad_theta.weight(qtheta) * 2 * numbers::PI;
+            // psi += 1. / (pow(rho, 2. * power) * (2 * power)) *
+            //        quad_theta.weight(qtheta) * 2 * numbers::PI;
           }
         for (unsigned int k = 0; k < dofs_per_cell; ++k)
           for (unsigned int l = 0; l < dofs_per_cell; ++l)

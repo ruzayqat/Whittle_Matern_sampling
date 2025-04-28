@@ -4,6 +4,10 @@
 
 #include "FractionalVO/dealii_utilities.h"
 
+// for computing Gamma and modified Bessel function of second type
+#include <gsl/gsl_sf_bessel.h>
+#include <gsl/gsl_sf_gamma.h>
+
 
 using namespace dealii;
 
@@ -22,9 +26,15 @@ VariableKernelFD<dim>::kernel_value(const Point<dim> &px,
   const Tensor<1, dim> R = px - py;
   const double         power =
     (prm->fractional_power.value(px) + prm->fractional_power.value(py)) / 2.0;
-  const double coe = sqrt(prm->diffusion.value(px) * prm->diffusion.value(py)) *
-                     prm->coefficient.value(Point<dim>());
-  return coe / pow(R.norm(), dim + 2.0 * power);
+
+  const double kappa = prm->constants.kappa;
+
+  const double coe = -0.5 * std::pow(2.0, 1. - dim / 2. + power) *
+                     std::pow(kappa, dim / 2 + power) /
+                     std::pow(numbers::PI, dim / 2) / gsl_sf_gamma(-power);
+
+  return coe * gsl_sf_bessel_Knu(dim / 2. + power, kappa * R.norm()) /
+         std::pow(R.norm(), dim / 2. + power);
 }
 
 
