@@ -1402,6 +1402,8 @@ MPIVariableOrder<dim>::run_disk()
 {
   make_grid();
   setup_system();
+  // compute_random_rhs();
+  // replace the folowing line with the one below to use the random rhs
   compute_rhs();
   assemble_system();
   assemble_complement();

@@ -1031,7 +1031,7 @@ namespace FDAssembler
     const double power = prm->fractional_power.value(Point<dim>());
     const double kappa = prm->constants.kappa;
 
-    const double coe = std::pow(2.0, 1. - dim / 2. + power) *
+    const double coe = -0.5 * std::pow(2.0, 1. - dim / 2. + power) *
                        std::pow(kappa, dim / 2 + power) /
                        std::pow(numbers::PI, dim / 2) / gsl_sf_gamma(-power);
 
