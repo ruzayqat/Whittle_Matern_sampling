@@ -29,12 +29,19 @@ VariableKernelFD<dim>::kernel_value(const Point<dim> &px,
 
   const double kappa = prm->constants.kappa;
 
-  const double coe = -0.5 * std::pow(2.0, 1. - dim / 2. + power) *
+  const double coe = 0.5 * std::pow(2.0, 1. - dim / 2. + power) *
                      std::pow(kappa, dim / 2 + power) /
-                     std::pow(numbers::PI, dim / 2) / gsl_sf_gamma(-power);
+                     std::pow(numbers::PI, dim / 2) /
+                     std::fabs(gsl_sf_gamma(-power));
 
   return coe * gsl_sf_bessel_Knu(dim / 2. + power, kappa * R.norm()) /
          std::pow(R.norm(), dim / 2. + power);
+
+  // const double coe = pow(2.0, 2 * power - 1) * gsl_sf_gamma(dim / 2 + power)
+  // /
+  //                    pow(numbers::PI, dim / 2) /
+  //                    std::fabs(gsl_sf_gamma(-power));
+  // return coe / std::pow(R.norm(), dim + 2 * power);
 }
 
 

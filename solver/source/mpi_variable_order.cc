@@ -470,7 +470,8 @@ MPIVariableOrder<dim>::assemble_system()
                         const double v = fe_values.shape_value(j, q);
 
                         local_mass(i, j) +=
-                          u * v * (weight + std::pow(kappa, 2 * power)) * JxW;
+                          u * v * (weight + 0.5 * std::pow(kappa, 2 * power)) *
+                          JxW;
                       }
                   }
               }
@@ -1410,36 +1411,36 @@ MPIVariableOrder<dim>::run_disk()
   solve();
   output_results();
 
-  // const double power = prm->fractional_power.value(Point<dim>());
-  // const double coe =
-  //   pow(2, -2. * power) / (std::tgamma(1 + power) * std::tgamma(1 + power));
-  // std::function<double(const Point<dim> &)> test_sol_function =
-  //   [&coe, &power](const Point<dim> &p) {
-  //     if (p.norm() < 1)
-  //       return coe * pow(1 - p.norm() * p.norm(), power);
-  //     else
-  //       return 0.;
-  //   };
+  const double power = prm->fractional_power.value(Point<dim>());
+  const double coe =
+    pow(2, -2. * power) / (std::tgamma(1 + power) * std::tgamma(1 + power));
+  std::function<double(const Point<dim> &)> test_sol_function =
+    [&coe, &power](const Point<dim> &p) {
+      if (p.norm() < 1)
+        return coe * pow(1 - p.norm() * p.norm(), power);
+      else
+        return 0.;
+    };
 
-  // TrilinosWrappers::MPI::Vector locally_relevant_solution(locally_owned_dofs,
-  //                                                         locally_relevant_dofs,
-  //                                                         mpi_communicator);
-  // locally_relevant_solution = solution;
-  // auto sol_function =
-  //   std::make_shared<ScalarFunctionFromFunctionObject<dim>>(test_sol_function);
-  // Vector<float> difference_per_cell_l2(triangulation.n_active_cells());
-  // VectorTools::integrate_difference(mapping,
-  //                                   dof_handler,
-  //                                   locally_relevant_solution,
-  //                                   *sol_function,
-  //                                   difference_per_cell_l2,
-  //                                   QWitherdenVincentSimplex<dim>(2),
-  //                                   VectorTools::L2_norm);
-  // double error = VectorTools::compute_global_error(triangulation,
-  //                                                  difference_per_cell_l2,
-  //                                                  VectorTools::L2_norm);
+  TrilinosWrappers::MPI::Vector locally_relevant_solution(locally_owned_dofs,
+                                                          locally_relevant_dofs,
+                                                          mpi_communicator);
+  locally_relevant_solution = solution;
+  auto sol_function =
+    std::make_shared<ScalarFunctionFromFunctionObject<dim>>(test_sol_function);
+  Vector<float> difference_per_cell_l2(triangulation.n_active_cells());
+  VectorTools::integrate_difference(mapping,
+                                    dof_handler,
+                                    locally_relevant_solution,
+                                    *sol_function,
+                                    difference_per_cell_l2,
+                                    QWitherdenVincentSimplex<dim>(2),
+                                    VectorTools::L2_norm);
+  double error = VectorTools::compute_global_error(triangulation,
+                                                   difference_per_cell_l2,
+                                                   VectorTools::L2_norm);
 
-  // pcout << " L2 error: " << error << std::endl;
+  pcout << " L2 error: " << error << std::endl;
 
 
   // QWitherdenVincentSimplex<dim> err_quad(2);

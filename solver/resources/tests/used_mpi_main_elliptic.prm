@@ -1,5 +1,5 @@
 # Parameter file generated with 
-# DEAL_II_PACKAGE_VERSION = 9.5.1
+# DEAL_II_PACKAGE_VERSION = 9.6.0-rc1
 set deal.II verbose level = 0
 subsection CG Solver Settings
   set Absolute tolerance = 1e-10
@@ -17,12 +17,12 @@ subsection Constant Order Parameters
   set Sinc quadrature spacing = 0.3
 end
 subsection Constants
-  set kappa = 0.8
+  set kappa = 0.7
   set tau   = 1.0
 end
 subsection Diffusion Function
   set Function constants  = centx = 0.6, centy = 0.6, major_r = 0.2, minor_r = 0.1, alpha = 0.7
-  set Function expression = sqrt(((x-0.582347)*cos(1.994535)-(y-0.447387)*sin(1.994535))^2/(0.143043^2)+((x-0.582347)*sin(1.994535)+(y-0.447387)*cos(1.994535))^2/(0.120000^2) < 1.0)?1.65:1.0
+  set Function expression = sqrt(((x-0.582347)*cos(0.700000)-(y-0.447387)*sin(0.700000))^2/(0.300000^2)+((x-0.582347)*sin(0.700000)+(y-0.447387)*cos(0.700000))^2/(0.200000^2) < 1.0)?2.0:1.0
   set Variable names      = x,y,t
 end
 subsection Ellipse Parameters
@@ -30,9 +30,9 @@ subsection Ellipse Parameters
   set Center X          = 0.5823470186670274
   set Center Y          = 0.4473871737335156
   set Domain size       = 1.0
-  set Major axis length = 0.14304279631378167
-  set Minor axis length = 0.11999999999999998
-  set Rotation angle    = 1.9945352443050994
+  set Major axis length = 0.3
+  set Minor axis length = 0.2
+  set Rotation angle    = 0.7
 end
 subsection Fast Multiple Method Settings
   set Admissiblility parameter       = 1.0
@@ -50,7 +50,7 @@ subsection Fractional Power Derivative Function
 end
 subsection Fractional Power Function
   set Function constants  = centx = 0.6, centy = 0.6, major_r = 0.2, minor_r = 0.1, alpha = 0.7
-  set Function expression = sqrt(((x-0.582347)*cos(1.994535)-(y-0.447387)*sin(1.994535))^2/(0.143043^2)+((x-0.582347)*sin(1.994535)+(y-0.447387)*cos(1.994535))^2/(0.120000^2) < 1.0)?0.7:0.9
+  set Function expression = sqrt(((x-0.582347)*cos(0.700000)-(y-0.447387)*sin(0.700000))^2/(0.300000^2)+((x-0.582347)*sin(0.700000)+(y-0.447387)*cos(0.700000))^2/(0.200000^2) < 1.0)?0.5:0.7
   set Variable names      = x,y,t
 end
 subsection HMatrix Settings
@@ -58,12 +58,17 @@ subsection HMatrix Settings
   set Leaf size                = 64
   set N interpolation points   = 10
 end
+subsection Kappa Function
+  set Function constants  = 
+  set Function expression = 0; 0
+  set Variable names      = x,y,t
+end
 subsection Material Attributes
-  set Ellipse inside diffusion expression  = 1.65
-  set Ellipse inside order expresion       = 0.7
+  set Ellipse inside diffusion expression  = 2.0
+  set Ellipse inside order expresion       = 0.5
   set Ellipse inside rhs expression        = 20.0
   set Ellipse outside diffusion expression = 1.0
-  set Ellipse outside order expression     = 0.9
+  set Ellipse outside order expression     = 0.7
   set Ellipse outside rhs expression       = 0.0
 end
 subsection Multigrid Settings
@@ -82,7 +87,7 @@ subsection Quadrature Settings
 end
 subsection Right Hand Side Function
   set Function constants  = centx = 0.6, centy = 0.6, major_r = 0.2, minor_r = 0.1, alpha = 0.7
-  set Function expression = sqrt(((x-0.582347)*cos(1.994535)-(y-0.447387)*sin(1.994535))^2/(0.143043^2)+((x-0.582347)*sin(1.994535)+(y-0.447387)*cos(1.994535))^2/(0.120000^2) < 1.0)?20.0:0.0
+  set Function expression = sqrt(((x-0.582347)*cos(0.700000)-(y-0.447387)*sin(0.700000))^2/(0.300000^2)+((x-0.582347)*sin(0.700000)+(y-0.447387)*cos(0.700000))^2/(0.200000^2) < 1.0)?20.0:0.0
   set Variable names      = x,y,t
 end
 subsection Triangulation settings

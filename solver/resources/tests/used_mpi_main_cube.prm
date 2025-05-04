@@ -8,8 +8,8 @@ subsection CG Solver Settings
   set Relevant tolerance = 0.0001
 end
 subsection Coefficient Function
-  set Function constants  = s = 0.7, dim = 2
-  set Function expression = s * pow(2., 2 * s - 1) * 0.90863873285329 / (pi * 2.991568987687591)
+  set Function constants  = s = 0.3, dim = 2
+  set Function expression = 1
   set Variable names      = x,y,t
 end
 subsection Constant Order Parameters
@@ -17,7 +17,7 @@ subsection Constant Order Parameters
   set Sinc quadrature spacing = 0.5
 end
 subsection Constants
-  set kappa = 1
+  set kappa = 1e-12
   set tau   = 1
 end
 subsection Diffusion Function
@@ -49,6 +49,11 @@ subsection HMatrix Settings
   set Leaf size                = 64
   set N interpolation points   = 8
 end
+subsection Kappa Function
+  set Function constants  = 
+  set Function expression = 0; 0
+  set Variable names      = x,y,t
+end
 subsection Multigrid Settings
   set Coarse solver absolute tolerance = 1e-13
   set Coarse solver maximum iteration  = 10000
@@ -72,5 +77,5 @@ subsection Triangulation settings
   set Boundary mapping degree      = 1
   set Domain type                  = disk
   set Nonlocal boundary condition  = false
-  set Number of global refinements = 2
+  set Number of global refinements = 3
 end

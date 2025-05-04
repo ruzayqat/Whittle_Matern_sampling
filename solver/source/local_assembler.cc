@@ -1031,10 +1031,15 @@ namespace FDAssembler
     const double power = prm->fractional_power.value(Point<dim>());
     const double kappa = prm->constants.kappa;
 
-    const double coe = -0.5 * std::pow(2.0, 1. - dim / 2. + power) *
+    const double coe = 0.5 * std::pow(2.0, 1. - dim / 2. + power) *
                        std::pow(kappa, dim / 2 + power) /
-                       std::pow(numbers::PI, dim / 2) / gsl_sf_gamma(-power);
+                       std::pow(numbers::PI, dim / 2) /
+                       std::fabs(gsl_sf_gamma(-power));
 
+    // const double coe = pow(2.0, 2 * power - 1) * gsl_sf_gamma(dim / 2 +
+    // power) /
+    //                    pow(numbers::PI, dim / 2) /
+    //                    std::fabs(gsl_sf_gamma(-power));
     for (unsigned int qx = 0; qx < n_quad_x; ++qx)
       {
         const auto q_x = scratch.fev.quadrature_point(qx);
@@ -1060,15 +1065,14 @@ namespace FDAssembler
                     bessel_I_positive * gsl_sf_gamma(-power) *
                       gsl_sf_gamma(1 + power)) *
                    quad_theta.weight(qtheta) * 2 * numbers::PI;
-            // psi += 1. / (pow(rho, 2. * power) * (2 * power)) *
+            // psi += coe / (pow(rho, 2. * power) * (2 * power)) *
             //        quad_theta.weight(qtheta) * 2 * numbers::PI;
           }
         for (unsigned int k = 0; k < dofs_per_cell; ++k)
           for (unsigned int l = 0; l < dofs_per_cell; ++l)
             {
               task.local_matrix(k, l) += psi * scratch.fev.shape_value(k, qx) *
-                                         scratch.fev.shape_value(l, qx) * JxW *
-                                         coe;
+                                         scratch.fev.shape_value(l, qx) * JxW;
             }
       }
   }
