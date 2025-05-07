@@ -16,6 +16,8 @@
 #include <omp.h>
 #endif
 
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+
 
 template <class T> struct H2OpusBatched<T, H2OPUS_HWTYPE_CPU>
 {
@@ -1390,6 +1392,8 @@ template <class T> struct H2OpusBatched<T, H2OPUS_HWTYPE_CPU>
         return 1;
     }
 };
+
+#pragma GCC diagnostic warning "-Wunused-parameter"
 
 #undef CPU_BATCH_LD
 #ifndef _OPENMP
