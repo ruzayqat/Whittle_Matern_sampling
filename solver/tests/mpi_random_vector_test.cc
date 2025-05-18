@@ -320,7 +320,7 @@ namespace Step40
           }
       }
 
-    const unsigned int n_subdivisions = 32;
+    const unsigned int n_subdivisions = 64;
     Point<dim>         a, b;
 
     switch (dim)
@@ -370,13 +370,12 @@ namespace Step40
     assemble_system();
 
     double       approx     = 0;
-    unsigned int n_sampling = 5000;
+    unsigned int n_sampling = 1000;
 
 
     for (unsigned int kk = 0; kk < n_sampling; ++kk)
       {
         random_vector_generator.get_distributed_random_rhs(dof_handler,
-                                                           triangulation,
                                                            constraints,
                                                            system_rhs);
         solve();

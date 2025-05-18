@@ -29,7 +29,7 @@ namespace dealii
       void
       get_serial_random_rhs(Vector<double> &rhs);
 
-      std::mt19937 &
+      std::mt19937_64 &
       get_generator()
       {
         return generator;
@@ -49,7 +49,7 @@ namespace dealii
       }
 
     private:
-      std::mt19937                     generator;
+      std::mt19937_64                  generator;
       std::normal_distribution<double> distribution;
 
       dealii::FullMatrix<double>                   cholesky;
@@ -73,11 +73,9 @@ namespace dealii
       //   dealii::TrilinosWrappers::MPI::Vector &vector);
 
       void
-      get_distributed_random_rhs(
-        const DoFHandler<dim>                                     &dh,
-        const parallel::fullydistributed::Triangulation<dim, dim> &tria,
-        const AffineConstraints<double>                           &constraints,
-        TrilinosWrappers::MPI::Vector                             &rhs);
+      get_distributed_random_rhs(const DoFHandler<dim>           &dh,
+                                 const AffineConstraints<double> &constraints,
+                                 TrilinosWrappers::MPI::Vector   &rhs);
 
       double
       get_random_number()
@@ -101,7 +99,7 @@ namespace dealii
     private:
       const MPI_Comm                   mpi_communicator;
       unsigned int                     base_seed;
-      std::default_random_engine       generator;
+      std::mt19937_64                  generator;
       std::normal_distribution<double> distribution;
       dealii::FullMatrix<double>       reference_cholesky;
     };
