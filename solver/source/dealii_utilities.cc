@@ -628,7 +628,8 @@ namespace dealii
               for (unsigned int i = 0; i < serial_index_set[r].size(); ++i)
                 {
                   local_vector_copy[r][i] =
-                    serial_vector[distributed_map[serial_index_set[r][i]]];
+                    serial_vector[static_cast<unsigned int>(
+                      distributed_map[serial_index_set[r][i]])];
                 }
             }
         }

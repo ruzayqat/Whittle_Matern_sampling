@@ -7,7 +7,7 @@ subsection CG Solver Settings
   set Absolute tolerance = 1e-7
   set Max iterations     = 10000
   set Relevant tolerance = 0.0001
-  set Precondition type  = identity
+  set Precondition type  = mg
 end
 
 subsection Constants
@@ -17,8 +17,8 @@ end
 
 
 subsection Multigrid Settings
-  set Min level                         = 1
-  set Max level                         = 3
+  set Min level                         = 3
+  set Max level                         = 4
   set Coarse solver absolute tolerance  = 1e-13
   set Coarse solver maximum iteration   = 10000
   set Coarse solver relative tolerance  = 0.0001
@@ -106,7 +106,7 @@ end
 
 subsection Triangulation settings
   set Boundary mapping degree      = 1
-  set Number of global refinements = 3
+  set Number of global refinements = 4
   set Domain type                  = disk
   set Nonlocal boundary condition  = false
 end

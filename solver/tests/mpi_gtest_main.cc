@@ -21,10 +21,8 @@ main(int argc, char *argv[])
   if (Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0)
     {
       std::cout << "-------------------------------------------------------\n";
-      std::cout << "Number of CPUs running for the tests   : "
-                << MultithreadInfo::n_cores() << std::endl;
-      std::cout << "Number of Threads running for the tests: "
-                << MultithreadInfo::n_threads() << std::endl;
+      std::cout << "Number of MPI processes               : "
+                << Utilities::MPI::n_mpi_processes(MPI_COMM_WORLD) << std::endl;
       std::cout << "-------------------------------------------------------\n";
     }
 

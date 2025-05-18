@@ -59,8 +59,8 @@ subsection Multigrid Settings
   set Coarse solver maximum iteration  = 10000
   set Coarse solver relative tolerance = 0.0001
   set Coarse solver type               = cg
-  set Max level                        = 3
-  set Min level                        = 1
+  set Max level                        = 4
+  set Min level                        = 3
   set Multigrid cycle type             = v_cycle
   set Multigrid smoother n steps       = 15
   set Multigrid smoother parameter     = 1.0
@@ -77,5 +77,5 @@ subsection Triangulation settings
   set Boundary mapping degree      = 1
   set Domain type                  = disk
   set Nonlocal boundary condition  = false
-  set Number of global refinements = 3
+  set Number of global refinements = 4
 end
