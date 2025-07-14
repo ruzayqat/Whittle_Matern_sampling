@@ -15,6 +15,8 @@
 
 #include <fstream>
 
+#include <Eigen/Dense>
+
 
 namespace dealii
 {
@@ -310,22 +312,28 @@ namespace dealii
                           const std::shared_ptr<TestParameters<dim>> prm)
     {
       Triangulation<dim> tria_quad;
+      const double domain_size = prm->triangulation_parameters.domain_size;
 
       if (prm->triangulation_parameters.domain_type == "cube")
         {
-          GridGenerator::hyper_cube(tria_quad, -2, 2, false);
+          GridGenerator::hyper_cube(tria_quad,
+                                    -domain_size - 1,
+                                    domain_size + 1,
+                                    false);
           tria_quad.refine_global(3);
           convert_quad_to_simplex(tria_quad, tria_serial);
           for (const auto &cell : tria_serial.active_cell_iterators())
-            if (std::abs(cell->center()[0]) > 1 ||
-                std::abs(cell->center()[1]) > 1)
+            if (std::abs(cell->center()[0]) > domain_size ||
+                std::abs(cell->center()[1]) > domain_size)
               cell->recursively_set_material_id(1);
           tria_serial.refine_global(
             prm->triangulation_parameters.n_global_refinements);
         }
       else if (prm->triangulation_parameters.domain_type == "disk")
         {
-          GridGenerator::hyper_ball_balanced(tria_quad, Point<dim>(), 1.0);
+          GridGenerator::hyper_ball_balanced(tria_quad,
+                                             Point<dim>(),
+                                             domain_size);
           tria_quad.refine_global(
             prm->triangulation_parameters.n_global_refinements);
 
@@ -335,22 +343,25 @@ namespace dealii
               cell->set_manifold_id(numbers::flat_manifold_id);
               for (auto &face : cell->face_iterators())
                 face->set_manifold_id(numbers::flat_manifold_id);
-              if (cell->center().norm() > 1)
-                cell->recursively_set_material_id(1);
+              // if (cell->center().norm() > domain_size)
+              //   cell->recursively_set_material_id(1);
             }
           GridGenerator::convert_hypercube_to_simplex_mesh(tria_quad,
                                                            tria_serial);
         }
       else if (prm->triangulation_parameters.domain_type == "l-shaped")
         {
-          GridGenerator::hyper_cube(tria_quad, -2, 2, false);
+          GridGenerator::hyper_cube(tria_quad,
+                                    -domain_size - 1,
+                                    domain_size + 1,
+                                    false);
           tria_quad.refine_global(
             prm->triangulation_parameters.n_global_refinements);
           for (const auto &cell : tria_quad.active_cell_iterators())
-            if (std::abs(cell->center()[0]) > 1 ||
-                std::abs(cell->center()[1]) > 1 ||
-                (cell->center()[0] < 1 && cell->center()[0] > 0 &&
-                 cell->center()[1] < 1 && cell->center()[1] > 0))
+            if (std::abs(cell->center()[0]) > domain_size ||
+                std::abs(cell->center()[1]) > domain_size ||
+                (cell->center()[0] < domain_size && cell->center()[0] > 0 &&
+                 cell->center()[1] < domain_size && cell->center()[1] > 0))
               cell->recursively_set_material_id(1);
           GridGenerator::convert_hypercube_to_simplex_mesh(tria_quad,
                                                            tria_serial);
@@ -443,6 +454,32 @@ namespace dealii
           if (Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0)
             {
               std::ofstream out("grid_ellipse.vtk");
+              GridOut       grid_out;
+              grid_out.write_vtk(tria_serial, out);
+            }
+        }
+      else if (prm->triangulation_parameters.domain_type == "geometric_disk")
+        {
+          std::string extension =
+            prm->triangulation_parameters.domain_type.substr(
+              prm->triangulation_parameters.domain_type.find_last_of('.') + 1);
+          GridIn<dim> grid_in;
+          grid_in.attach_triangulation(tria_serial);
+          std::ifstream input_file("geometric_disk.msh");
+          AssertThrow(input_file,
+                      ExcIO(prm->triangulation_parameters.domain_type));
+          grid_in.read_msh(input_file);
+
+          for (const auto &cell : tria_serial.active_cell_iterators())
+            {
+              cell->set_manifold_id(numbers::flat_manifold_id);
+              for (auto &face : cell->face_iterators())
+                face->set_manifold_id(numbers::flat_manifold_id);
+            }
+
+          if (Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0)
+            {
+              std::ofstream out("grid_disk.vtk");
               GridOut       grid_out;
               grid_out.write_vtk(tria_serial, out);
             }

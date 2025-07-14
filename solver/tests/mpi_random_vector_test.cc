@@ -6,6 +6,8 @@
 
 #include <gtest/gtest.h>
 
+#include "FractionalVO/mpi_variable_order.h"
+#include "FractionalVO/parameter.h"
 #include "FractionalVO/spde_utilities.h"
 
 #define FORCE_USE_OF_TRILINOS
@@ -495,4 +497,18 @@ TEST(MPIRandomVectorTest, DistributedRandomVector2)
       std::cout << "MEAN: " << global_mean << std::endl;
       std::cout << "STDV: " << global_stdv << std::endl;
     }
+}
+
+TEST(MPIRandomVectorTest, DiskTest)
+{
+  const unsigned int dim = 2;
+  auto               prm = std::make_shared<TestParameters<dim>>();
+
+  prm->initialize(RESOURCE_DIR "/tests/mpi_random_tests.prm",
+                  RESOURCE_DIR "/tests/used_mpi_random_tests.prm");
+
+  MPIVariableOrder<dim> problem(prm);
+
+  problem.run_random_problem();
+  problem.get_timer().print_summary();
 }

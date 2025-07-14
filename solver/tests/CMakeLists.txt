@@ -9,6 +9,7 @@ set(_tests
 	assembling_test.cc
 	h2_variable_order_test.cc
 	mg_tools_test.cc
+	quadrature_test.cc
 )
 set(_source_tests 
 	${_main}
@@ -18,7 +19,8 @@ set(_source_tests
 
 set(_mpi_main mpi_gtest_main.cc)
 set(_mpi_tests
-	mpi_random_vector_test.cc)
+	mpi_random_vector_test.cc
+	mpi_convergence_test.cc)
 set(_mpi_source_tests
 	${_mpi_main}
 	${_mpi_tests})

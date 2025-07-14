@@ -52,6 +52,15 @@ include_directories(${THRUST_DIR})
 FIND_PACKAGE(Gmsh REQUIRED)
 include_directories(${GMSH_INCLUDE_DIR})
 
+# find Eigen
+find_package(Eigen3 3.3 REQUIRED NO_MODULE
+    HINTS ${EIGEN3_ROOT} ${EIGEN3_DIR}
+)
+if(Eigen3_FOUND)
+    message(STATUS "Found eigen3 headers at " ${EIGEN3_INCLUDE_DIR})
+    include_directories(${EIGEN3_INCLUDE_DIR})
+endif()
+
 
 include_directories("${CMAKE_CURRENT_SOURCE_DIR}/include/")
 add_subdirectory(source source)

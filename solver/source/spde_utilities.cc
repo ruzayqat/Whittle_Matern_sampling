@@ -216,7 +216,7 @@ namespace dealii
       Vector<double>                       local_rhs(n_dofs);
 
       for (const auto &cell : dh.active_cell_iterators())
-        if (cell->is_locally_owned())
+        if (cell->is_locally_owned() && cell->material_id() != 1)
           {
             cell->get_dof_indices(local_indices);
             local_random_vector = 0;

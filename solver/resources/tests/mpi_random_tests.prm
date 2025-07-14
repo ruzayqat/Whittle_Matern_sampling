@@ -1,0 +1,141 @@
+# Listing of Parameters
+# ---------------------
+set deal.II verbose level = 0
+
+
+subsection CG Solver Settings
+  set Absolute tolerance = 1e-7
+  set Max iterations     = 10000
+  set Relevant tolerance = 0.0001
+  set Precondition type  = mg
+end
+
+subsection Constants
+  set kappa = 1e-12
+  set tau   = 1
+end
+
+
+subsection Multigrid Settings
+  set Min level                         = 3
+  set Max level                         = 4
+  set Coarse solver absolute tolerance  = 1e-13
+  set Coarse solver maximum iteration   = 10000
+  set Coarse solver relative tolerance  = 0.0001
+  set Coarse solver type                = cg
+  set Multigrid smoother parameter      = 1.0
+  set Multigrid smoother n steps        = 15
+  set Multigrid cycle type              = v_cycle
+end
+
+
+# subsection Coefficient Function
+#   set Function constants  =
+#   set Function expression = 1
+#   set Variable names      = x,y,t
+# end
+
+
+subsection Diffusion Function
+  set Function constants  =
+  set Function expression = 1.0
+  set Variable names      = x,y,t
+end
+
+subsection Coefficient Function
+  set Function constants  = s = 0.3, dim = 2
+  set Function expression = 1
+  set Variable names      = x,y,t
+end
+
+
+subsection Fractional Order Range Settings
+  set Max order = 0.7
+  set Min order = 0.7
+end
+
+subsection Fractional Power Function
+  set Function constants  =
+  set Function expression = 0.7
+  set Variable names      = x,y,t
+end
+
+
+# subsection Fractional Power Function
+#   set Function constants  = centx = -0.4, centy = 0.4, suppx = 1.0, suppy = 1.0
+#   set Function expression = 0.5 + 0.2 * if(abs(x-centx)*2./suppx < 1., exp(1.0-1./(1.0-((x-centx)*2/suppx)^2)), 0.) * if(abs(y-centy)*2./suppy < 1., exp(1.0-1./(1.0-((y-centy)*2/suppy)^2)), 0.)
+#   set Variable names      = x,y,t
+# end
+
+# subsection Fractional Power Function
+#   set Function constants  = centx = -0.25, centy = 0.25, suppx = 1.0, suppy = 1.0
+#   set Function expression = (abs(x-centx) < 0.25 && abs(y-centy) < 0.25)? 0.5 : 0.7
+#   set Variable names      = x,y,t
+# end
+
+# subsection Fractional Power Function
+#   set Function constants  = centx = 0, centy = 0, suppx = 0, suppy = 0
+#   set Function expression = (abs(x-centx) < 0.5 && abs(y-centy) < 0.5)? 0.5 : 0.8
+#   set Variable names      = x,y,t
+# end
+
+# subsection Fractional Power Function
+#   set Function constants  = centx = 0, centy = 0, suppx = 0, suppy = 0
+#   set Function expression = ((x-centx) * (y-centy) < 0)? 0.5 : 0.7
+#   set Variable names      = x,y,t
+# end
+
+
+# subsection Right Hand Side Function
+#   set Function constants  =
+#   set Function expression = (abs(x)<1 && abs(y)<1)? 20.0 : 0.
+#   set Variable names      = x,y,t
+# end
+
+subsection Right Hand Side Function
+  set Function constants  =
+  set Function expression = if(sqrt(x^2+y^2)<1.,1.,0)
+  set Variable names      = x,y,t
+end
+
+
+subsection Quadrature Settings
+  set Quadrature order for far field = 1
+end
+
+
+subsection Triangulation settings
+  set Boundary mapping degree      = 1
+  set Number of global refinements = 4
+  set Domain type                  = disk
+  set Nonlocal boundary condition  = false
+end
+
+
+subsection HMatrix Settings
+  set Leaf size = 64
+  set Admissiblility parameter = 1.
+  set N interpolation points = 8
+end
+
+
+subsection Fast Multiple Method Settings
+  set N interpolation points = 8
+  set Number of bodies per each leaf = 64
+  set Admissiblility parameter = 1.
+end
+
+subsection Constant Order Parameters
+  set Sinc quadrature spacing = 0.5
+  set Order                   = 0.5
+end
+
+# subsection Problem Ellipse Parameters
+#   set Domain size       = 1.0
+#   set Center X          = 0.6
+#   set Center Y          = 0.6
+#   set Major axis length = 0.3
+#   set Minor axis length = 0.2
+#   set Rotation angle    = 0
+# end
+

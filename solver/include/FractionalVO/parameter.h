@@ -22,11 +22,13 @@ public:
     TriangulationParameters(unsigned int n_global_refinements        = 2,
                             unsigned int mapping_degree              = 1,
                             std::string  domain_type                 = "disk",
-                            bool         nonlocal_boundary_condition = false)
+                            bool         nonlocal_boundary_condition = false,
+                            double       domain_size                 = 1.0)
       : n_global_refinements(n_global_refinements)
       , mapping_degree(mapping_degree)
       , domain_type(domain_type)
       , nonlocal_boundary_condition(nonlocal_boundary_condition)
+      , domain_size(domain_size)
     {}
 
     void
@@ -43,6 +45,7 @@ public:
           "using a relative path");
         prm.add_parameter("Nonlocal boundary condition",
                           nonlocal_boundary_condition);
+        prm.add_parameter("Domain size", domain_size);
       }
       prm.leave_subsection();
     }
@@ -51,6 +54,7 @@ public:
     unsigned int mapping_degree;
     std::string  domain_type;
     bool         nonlocal_boundary_condition;
+    double       domain_size;
   };
 
 

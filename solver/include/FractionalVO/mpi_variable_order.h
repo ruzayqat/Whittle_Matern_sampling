@@ -64,12 +64,7 @@ public:
   }
 
   void
-  run_random_rhs()
-  {
-    make_grid();
-    setup_system();
-    compute_random_rhs();
-  }
+  run_random_problem();
 
   dealii::TimerOutput &
   get_timer()
@@ -204,9 +199,6 @@ public:
   compute_rhs();
 
   void
-  compute_random_rhs();
-
-  void
   assemble_system();
 
   void
@@ -258,7 +250,7 @@ protected:
   std::vector<unsigned int> serial_parallel_cell_index_map;
   std::vector<unsigned int> serial_cell_subdomain_ids;
 
-  dealii::spde::RandomVectorGenerator<dim> random_generator;
+  dealii::spde::DistributedRandomVectorGenerator<dim> random_generator;
 
   dealii::TimerOutput timer;
 
@@ -380,45 +372,6 @@ VOJacobi<VOMatrixType>::vmult(
       }
   dst.compress(dealii::VectorOperation::insert);
 }
-
-
-class InverseMatrix : public dealii::Subscriptor
-{
-public:
-  using VectorType = dealii::TrilinosWrappers::MPI::Vector;
-  using MatrixType = dealii::TrilinosWrappers::SparseMatrix;
-  // using PreconditionerType = dealii::TrilinosWrappers::PreconditionAMG;
-  using PreconditionerType = dealii::PreconditionIdentity;
-
-  InverseMatrix(const MatrixType &m, const PreconditionerType &preconditioner);
-
-  void
-  vmult(VectorType &dst, const VectorType &src) const;
-
-private:
-  const dealii::SmartPointer<const MatrixType>         matrix;
-  const dealii::SmartPointer<const PreconditionerType> preconditioner;
-};
-
-
-InverseMatrix::InverseMatrix(const MatrixType         &m,
-                             const PreconditionerType &preconditioner)
-  : matrix(&m)
-  , preconditioner(&preconditioner)
-{}
-
-void
-InverseMatrix::vmult(VectorType &dst, const VectorType &src) const
-{
-  dealii::SolverControl        solver_control(src.size(), 1e-14);
-  dealii::SolverCG<VectorType> cg(solver_control);
-
-  dst = 0;
-
-  cg.solve(*matrix, dst, src, *preconditioner);
-}
-
-
 
 template <int dim>
 class MGSimplexNestedTransfer

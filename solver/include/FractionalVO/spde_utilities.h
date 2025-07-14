@@ -65,13 +65,6 @@ namespace dealii
                                        const double    mean   = 0.0,
                                        const double    stddev = 1.0);
 
-      // void
-      // get_distributed_random_vector(
-      //   const dealii::DoFHandler<dim>         &dh,
-      //   const Mapping<dim>                    &mapping,
-      //   const AffineConstraints<double>       &constraints,
-      //   dealii::TrilinosWrappers::MPI::Vector &vector);
-
       void
       get_distributed_random_rhs(const DoFHandler<dim>           &dh,
                                  const AffineConstraints<double> &constraints,

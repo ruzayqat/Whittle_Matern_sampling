@@ -179,5 +179,82 @@ namespace ProblemEllipse
     gmsh::finalize();
   }
 
+  void
+  get_gmsh_disk(std::shared_ptr<TestParameters<2>> prm)
+  {
+    gmsh::initialize();
+    gmsh::model::add("problem_disk");
+
+    const double       radius = prm->triangulation_parameters.domain_size;
+    const unsigned int n_refines =
+      prm->triangulation_parameters.n_global_refinements;
+    const unsigned int  n_points_on_circle = 12 * n_refines;
+    const double        theta = 2 * numbers::PI / n_points_on_circle;
+    const double        h     = 0.01;
+    const unsigned int  rn    = 4;
+    std::vector<double> r_list(rn + 1);
+    for (unsigned int k = 0; k < rn + 1; k++)
+      r_list[k] = radius / pow(2, k);
+    r_list.push_back(0);
+    for (unsigned int i = 0; i < n_refines; ++i)
+      {
+        unsigned int current_size = r_list.size();
+        for (unsigned int j = 0; j < current_size - 1; ++j)
+          r_list.push_back((r_list[j] + r_list[j + 1]) / 2.);
+        std::sort(r_list.begin(), r_list.end(), std::greater<double>());
+      }
+
+
+    std::vector<int> index_sets(n_points_on_circle);
+    for (unsigned int k = 1; k <= n_points_on_circle; ++k)
+      {
+        gmsh::model::geo::addPoint(r_list[0] * cos((k - 1) * theta),
+                                   r_list[0] * sin((k - 1) * theta),
+                                   h,
+                                   k);
+        index_sets[k - 1] = k;
+      }
+    for (unsigned int k = 1; k <= n_points_on_circle - 1; ++k)
+      gmsh::model::geo::addLine(k, k + 1, k);
+    gmsh::model::geo::addLine(n_points_on_circle, 1, n_points_on_circle);
+
+    gmsh::model::geo::addCurveLoop(index_sets, 1);
+    gmsh::model::geo::addPlaneSurface({1}, 1);
+
+    int count = n_points_on_circle + 1;
+
+    for (unsigned int rk = 1; rk < r_list.size() - 1; ++rk)
+      {
+        for (unsigned int k = 1; k <= n_points_on_circle; ++k)
+          gmsh::model::geo::addPoint(r_list[rk] * cos((k - 1) * theta),
+                                     r_list[rk] * sin((k - 1) * theta),
+                                     h,
+                                     count++);
+      }
+    gmsh::model::geo::addPoint(0, 0, h, count);
+    std::vector<int> index_sets_2(count - n_points_on_circle);
+    for (int i = n_points_on_circle + 1; i <= count; ++i)
+      index_sets_2[i - (n_points_on_circle + 1)] = i;
+
+    gmsh::model::geo::synchronize();
+    gmsh::model::mesh::embed(0, index_sets_2, 2, 1);
+    gmsh::model::geo::synchronize();
+
+    // Mesh settings
+    gmsh::option::setNumber("Mesh.Algorithm", 5);
+    // gmsh::option::setNumber("Mesh.RecombineAll", 1);
+    // gmsh::option::setNumber("Mesh.RecombinationAlgorithm", 2);
+    gmsh::option::setNumber("Mesh.SubdivisionAlgorithm", 2);
+    gmsh::option::setNumber("Mesh.Smoothing", 6);
+    gmsh::option::setNumber("Mesh.MeshSizeMin", 0.3);
+    // gmsh::option::setNumber("Mesh.MeshSizeMax", 0.4);
+    // gmsh::option::setNumber("Mesh.MeshSizeFactor", 2.0);
+
+    // Meshing
+    gmsh::model::mesh::generate(2);
+    gmsh::write("geometric_disk.msh");
+    gmsh::finalize();
+  }
+
   template void get_gmsh_grid<2>(std::shared_ptr<EllipticProblemParameters<2>>);
 } // namespace ProblemEllipse

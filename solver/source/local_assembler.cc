@@ -1012,7 +1012,8 @@ namespace FDAssembler
 
     const unsigned int n_quad_x      = scratch.fev.get_quadrature().size();
     const unsigned int dofs_per_cell = scratch.fev.get_fe().dofs_per_cell;
-    const double       radius_square = 1.0;
+    const double       domain_size = prm->triangulation_parameters.domain_size;
+    const double       radius_square = domain_size * domain_size;
 
     // initialize the task data including the DoF index for each vertex.
     task.local_matrix = 0;

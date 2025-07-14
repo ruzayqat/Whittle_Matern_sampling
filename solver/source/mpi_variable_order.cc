@@ -34,6 +34,8 @@
 #include <deal.II/numerics/data_out.h>
 #include <deal.II/numerics/vector_tools.h>
 
+#include <gsl/gsl_sf_bessel.h>
+#include <gsl/gsl_sf_gamma.h>
 #include <h2opus/distributed/distributed_error_approximation.h>
 #include <h2opus/distributed/distributed_h2opus_handle.h>
 #include <h2opus/distributed/distributed_hcompress.h>
@@ -45,11 +47,15 @@
 
 #include "FractionalVO/MGSmootherPrimitive.h"
 #include "FractionalVO/dealii_utilities.h"
+#include "FractionalVO/gmsh_ellipse.h"
 #include "FractionalVO/h2opus_wrappers.h"
+#include "FractionalVO/inverse_matrix.h"
 #include "FractionalVO/mg_tools.h"
 #include "FractionalVO/singular_integral_tools.h"
 #include "FractionalVO/variable_kernel.h"
 #include <h2opus/distributed/distributed_geometric_construction.cuh>
+
+
 
 using namespace dealii;
 
@@ -66,7 +72,7 @@ MPIVariableOrder<dim>::MPIVariableOrder(
   , mapping(FE_SimplexP<dim>(1))
   , serial_dof_handler(serial_triangulation)
   , hmatrix(0)
-  , random_generator()
+  , random_generator(mpi_communicator)
   , timer(mpi_communicator,
           pcout,
           TimerOutput::summary,
@@ -91,7 +97,6 @@ MPIVariableOrder<dim>::make_grid()
   auto grid_generator = [&](Triangulation<dim> &tria_serial) {
     tria_serial.copy_triangulation(this->serial_triangulation);
   };
-
   auto serial_grid_partitioner = [&](Triangulation<dim> &tria_serial,
                                      const MPI_Comm      mpi_comm,
                                      const unsigned int  group_size) {
@@ -136,13 +141,11 @@ MPIVariableOrder<dim>::make_grid()
   //   subdomain(i) = triangulation.locally_owned_subdomain();
   // data_out.add_data_vector(subdomain, "subdomain");
 
+  // std::cout << "TEST" << std::endl;
+
   // data_out.build_patches(mapping);
-  // data_out.write_vtu_with_pvtu_record(
-  //   "./",
-  //   "mpi_grid_" +
-  //     std::to_string(prm->triangulation_parameters.n_global_refinements),
-  //   0,
-  //   mpi_communicator);
+  // std::cout << "TEST2" << std::endl;
+  // data_out.write_vtu_with_pvtu_record("./", "mpi_grid", 0, mpi_communicator);
 
   timer.leave_subsection();
 }
@@ -1052,33 +1055,6 @@ MPIVariableOrder<dim>::assemble_complement()
 
 template <int dim>
 void
-MPIVariableOrder<dim>::compute_random_rhs()
-{
-  rhs = 0;
-  // first compute the rhs hand side vector on rank 0
-
-  int rank = Utilities::MPI::this_mpi_process(mpi_communicator);
-
-  Vector<double> serial_rhs;
-  if (rank == 0)
-    {
-      if (!random_generator.is_initialized())
-        random_generator.initialize(serial_dof_handler, mapping);
-      serial_rhs.reinit(serial_dof_handler.n_dofs());
-      random_generator.get_serial_random_rhs(serial_rhs);
-    }
-  MPI_Barrier(mpi_communicator);
-  auto distributed_map = GridTools::compute_distributed_serial_map<dim>(
-    dof_handler, serial_dof_handler, fe, locally_owned_dofs, mpi_communicator);
-  GridTools::scatter_serial_vector_to_distributed_vector(serial_rhs,
-                                                         rhs,
-                                                         locally_owned_dofs,
-                                                         distributed_map);
-}
-
-
-template <int dim>
-void
 MPIVariableOrder<dim>::compute_rhs()
 {
   rhs = 0;
@@ -1194,12 +1170,16 @@ MPIVariableOrder<dim>::output_results() const
 
   DataOut<dim> data_out;
   data_out.attach_dof_handler(dof_handler);
-  data_out.add_data_vector(locally_relevant_solution, "solution");
+  data_out.add_data_vector(locally_relevant_solution,
+                           "solution",
+                           DataOut<dim>::type_dof_data);
 
   Vector<float> subdomain(triangulation.n_active_cells());
   for (unsigned int i = 0; i < subdomain.size(); ++i)
     subdomain(i) = triangulation.locally_owned_subdomain();
-  data_out.add_data_vector(subdomain, "subdomain");
+  data_out.add_data_vector(subdomain,
+                           "subdomain",
+                           DataOut<dim>::type_cell_data);
 
   data_out.build_patches(mapping);
 
@@ -1401,26 +1381,72 @@ template <int dim>
 void
 MPIVariableOrder<dim>::run_disk()
 {
+  if (Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
+    ProblemEllipse::get_gmsh_disk(prm);
   make_grid();
   setup_system();
-  // compute_random_rhs();
-  // replace the folowing line with the one below to use the random rhs
-  compute_rhs();
+
+  // compute rhs with a given rhs function
+  const double kappa = prm->constants.kappa;
+  const double s     = prm->fractional_power.value(Point<dim>());
+
+  {
+    const double coe = gsl_sf_gamma((dim + 1.) / 2.) /
+                       gsl_sf_gamma((dim + 1.) / 2. - s) / sqrt(numbers::PI) *
+                       pow(2., s + 0.5) * pow(kappa, s + 0.5);
+
+    std::function<double(const Point<dim> &)> rhs_function =
+      [&coe, &kappa, &s](const Point<dim> &p) {
+        const double x = p.norm();
+        return coe * pow(x, 0.5 - s) * gsl_sf_bessel_Knu(s - 0.5, kappa * x);
+      };
+
+
+    rhs = 0;
+    FEValues<dim> fe_values(mapping,
+                            fe,
+                            quadrature_formula,
+                            update_values | update_quadrature_points |
+                              update_JxW_values);
+
+    const unsigned int                   dofs_per_cell = fe.dofs_per_cell;
+    std::vector<types::global_dof_index> local_indices(dofs_per_cell);
+
+    Vector<double> cell_rhs(dofs_per_cell);
+    for (const auto &cell : dof_handler.active_cell_iterators())
+      if (cell->is_locally_owned() && cell->material_id() != 1)
+        {
+          fe_values.reinit(cell);
+          cell->get_dof_indices(local_indices);
+
+          cell_rhs = 0;
+          for (unsigned int q = 0; q < quadrature_formula.size(); ++q)
+            {
+              const double JxW        = fe_values.JxW(q);
+              const auto   quad_point = fe_values.quadrature_point(q);
+              const double f          = rhs_function(quad_point);
+
+              for (unsigned int i = 0; i < dofs_per_cell; ++i)
+                {
+                  const double U = fe_values.shape_value(i, q);
+                  cell_rhs[i] += U * f * JxW;
+                }
+            }
+          far_field_constraints.distribute_local_to_global(cell_rhs,
+                                                           local_indices,
+                                                           rhs);
+        }
+    rhs.compress(VectorOperation::add);
+    far_field_constraints.distribute(rhs);
+  }
   assemble_system();
   assemble_complement();
   solve();
   output_results();
 
-  const double power = prm->fractional_power.value(Point<dim>());
-  const double coe =
-    pow(2, -2. * power) / (std::tgamma(1 + power) * std::tgamma(1 + power));
+
   std::function<double(const Point<dim> &)> test_sol_function =
-    [&coe, &power](const Point<dim> &p) {
-      if (p.norm() < 1)
-        return coe * pow(1 - p.norm() * p.norm(), power);
-      else
-        return 0.;
-    };
+    [&kappa](const Point<dim> &p) { return exp(-kappa * p.norm()); };
 
   TrilinosWrappers::MPI::Vector locally_relevant_solution(locally_owned_dofs,
                                                           locally_relevant_dofs,
@@ -1488,6 +1514,80 @@ MPIVariableOrder<dim>::run()
   assemble_system();
   solve();
   output_results();
+}
+
+template <int dim>
+void
+MPIVariableOrder<dim>::run_random_problem()
+{
+  make_grid();
+  setup_system();
+  assemble_system();
+  if (prm->triangulation_parameters.domain_type == "disk")
+    assemble_complement();
+
+  TrilinosWrappers::SparseMatrix mass_matrix;
+  mass_matrix.reinit(far_field_matrix);
+  FEValues<dim> fe_values(mapping,
+                          fe,
+                          quadrature_formula,
+                          update_values | update_JxW_values);
+  unsigned int  n_dofs_per_cell = fe.dofs_per_cell;
+  mass_matrix                   = 0;
+  FullMatrix<double> local_mass(n_dofs_per_cell, n_dofs_per_cell);
+  for (auto &cell : dof_handler.active_cell_iterators())
+    if (cell->is_locally_owned() && cell->material_id() != 1)
+      {
+        fe_values.reinit(cell);
+        local_mass = 0;
+
+        for (unsigned int q = 0; q < quadrature_formula.size(); ++q)
+          {
+            const double JxW = fe_values.JxW(q);
+            for (unsigned int i = 0; i < n_dofs_per_cell; ++i)
+              {
+                const double u = fe_values.shape_value(i, q);
+                for (unsigned int j = 0; j < n_dofs_per_cell; ++j)
+                  {
+                    const double v = fe_values.shape_value(j, q);
+                    local_mass(i, j) += u * v * JxW;
+                  }
+              }
+
+            std::vector<types::global_dof_index> dof_indices(n_dofs_per_cell);
+            cell->get_dof_indices(dof_indices);
+            for (unsigned int i = 0; i < n_dofs_per_cell; ++i)
+              if (!far_field_constraints.is_constrained(dof_indices[i]))
+                for (unsigned int j = 0; j < n_dofs_per_cell; ++j)
+                  if (!far_field_constraints.is_constrained(dof_indices[j]))
+                    {
+                      mass_matrix.add(dof_indices[i],
+                                      dof_indices[j],
+                                      local_mass(i, j));
+                    }
+          }
+      }
+  mass_matrix.compress(VectorOperation::add);
+
+  double       mean_square_approx = 0;
+  unsigned int n_sampling         = 1000;
+
+
+  for (unsigned int kk = 0; kk < n_sampling; ++kk)
+    {
+      solution = 0;
+      random_generator.get_distributed_random_rhs(dof_handler,
+                                                  far_field_constraints,
+                                                  rhs);
+      solve();
+      mean_square_approx +=
+        mass_matrix.matrix_scalar_product(solution, solution);
+    }
+  mean_square_approx /= n_sampling;
+
+  pcout << "   Approximation: " << mean_square_approx << std::endl;
+
+  // output_results();
 }
 
 
