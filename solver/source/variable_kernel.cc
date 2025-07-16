@@ -4,12 +4,45 @@
 
 #include "FractionalVO/dealii_utilities.h"
 
-
 // for computing Gamma and modified Bessel function of second type
 #include <gsl/gsl_sf_bessel.h>
 #include <gsl/gsl_sf_gamma.h>
 
+
 using namespace dealii;
+
+template <int dim>
+VariableKernelFD<dim>::VariableKernelFD(
+  const std::shared_ptr<TestParameters<dim>> prm)
+  : prm(prm)
+{}
+
+
+template <int dim>
+double
+VariableKernelFD<dim>::kernel_value(const Point<dim> &px,
+                                    const Point<dim> &py) const
+{
+  const Tensor<1, dim> R = px - py;
+  const double         power =
+    (prm->fractional_power.value(px) + prm->fractional_power.value(py)) / 2.0;
+
+  const double kappa = prm->constants.kappa;
+
+  const double coe = 0.5 * std::pow(2.0, 1. - dim / 2. + power) *
+                     std::pow(kappa, dim / 2 + power) /
+                     std::pow(numbers::PI, dim / 2) /
+                     std::fabs(gsl_sf_gamma(-power));
+
+  return coe * gsl_sf_bessel_Knu(dim / 2. + power, kappa * R.norm()) /
+         std::pow(R.norm(), dim / 2. + power);
+
+  // const double coe = pow(2.0, 2 * power - 1) * gsl_sf_gamma(dim / 2 + power)
+  // /
+  //                    pow(numbers::PI, dim / 2) /
+  //                    std::fabs(gsl_sf_gamma(-power));
+  // return coe / std::pow(R.norm(), dim + 2 * power);
+}
 
 
 // TODO: try to precompute the values on these quadrature points
@@ -21,13 +54,12 @@ VariableFD<dim>::VariableFD(const DoFHandler<dim>                     &dh,
   , prm(prm)
   , mapping(dh.get_fe())
   , quad(quad)
+  , kernel(prm)
 {
   unsigned int n_quad_points =
     dh.get_triangulation().n_active_cells() * quad.size();
   quad_points.resize(n_quad_points);
   quad_weights.reinit(n_quad_points);
-  diff_values.reinit(n_quad_points);
-  power_values.reinit(n_quad_points);
 
   FEValues<dim> fev(dh.get_fe(),
                     quad,
@@ -40,10 +72,6 @@ VariableFD<dim>::VariableFD(const DoFHandler<dim>                     &dh,
         {
           quad_points[index_start + q]  = fev.quadrature_point(q);
           quad_weights[index_start + q] = fev.JxW(q);
-          diff_values[index_start + q] =
-            prm->diffusion.value(quad_points[index_start + q]);
-          power_values[index_start + q] =
-            prm->fractional_power.value(quad_points[index_start + q]);
         }
     }
 }
@@ -62,24 +90,7 @@ VariableFD<dim>::operator()(double *x, double *y) const
 
   if (dist_px_py != 0)
     {
-      const double power =
-        (prm->fractional_power.value(px) + prm->fractional_power.value(py)) /
-        2.0;
-      const double pi2 = pow(M_PI, dim/2.);
-      double abs_x = px.norm();
-      double abs_y = py.norm();
-      double gamma_term = gsl_sf_gamma(power);
-      double bessel_order = dim/2. - power;
-      double bessel_x = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
-      double bessel_y = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
-      double term = pow(2.0, 1. - (dim/2. + power));
-      double w_i =  term / (pi2 * gamma_term) *
-                   pow(abs_y, 2. * power) * bessel_y;
-      double w_j = term / (pi2 * gamma_term) *
-                   pow(abs_x, 2. * power) * bessel_x;
-
-      const double coe = sqrt(w_i * w_j);
-      return coe / pow(dist_px_py, dim + 2.0 * power);
+      return kernel.kernel_value(px, py);
     }
   else
     {
@@ -100,8 +111,8 @@ VariableFD<dim>::operator()(int ind_x, int ind_y) const
   auto  px_patches = this->vertex_to_cell_map[ind_x];
   auto  py_patches = this->vertex_to_cell_map[ind_y];
 
-  double       res = 0;
-  const double pi2 = pow(M_PI, dim/2.);
+  double res = 0;
+
   for (const auto &cell_x : px_patches)
     if (cell_x->material_id() != 1)
       {
@@ -123,10 +134,8 @@ VariableFD<dim>::operator()(int ind_x, int ind_y) const
 
                       const double u_x =
                         fe.shape_value(local_ind_x, quad.point(qx));
-                      const auto   q_x     = quad_points[qx_index];
-                      const double power_x = power_values[qx_index];
-                      const double JxW_x   = quad_weights[qx_index];
-                      double abs_x = q_x.norm();
+                      const auto   q_x   = quad_points[qx_index];
+                      const double JxW_x = quad_weights[qx_index];
 
                       for (unsigned int qy = 0; qy < q_size; ++qy)
                         {
@@ -135,27 +144,13 @@ VariableFD<dim>::operator()(int ind_x, int ind_y) const
 
                           const double u_y =
                             fe.shape_value(local_ind_y, quad.point(qy));
-                          const auto   q_y     = quad_points[qy_index];
-                          const double power_y = power_values[qy_index];
-                          const double JxW_y   = quad_weights[qy_index];
+                          const auto   q_y   = quad_points[qy_index];
+                          const double JxW_y = quad_weights[qy_index];
 
-                          
-                          
-                          double abs_y = q_y.norm();
-                          double gamma_term = gsl_sf_gamma((power_x + power_y)/2.);
-                          double bessel_order = dim/2. - (power_x + power_y)/2.;
-                          double bessel_x = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
-                          double bessel_y = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
-                          double term = pow(2.0, 1. - (dim/2. + (power_x + power_y)/2.));
-                          double w_i =  term / (pi2 * gamma_term) *
-                                       pow(abs_y, power_x + power_y) * bessel_y;
-                          double w_j = term / (pi2 * gamma_term) *
-                                       pow(abs_x, power_x + power_y) * bessel_x;
+                          const double kernel_value =
+                            kernel.kernel_value(q_x, q_y);
 
-                          const double coe = sqrt(w_i * w_j);
-                          res +=
-                            JxW_x * JxW_y * coe * u_x * u_y /
-                            pow(q_x.distance(q_y), dim + power_x + power_y);
+                          res += kernel_value * u_x * u_y * JxW_x * JxW_y;
                         }
                     }
                 }
@@ -169,6 +164,7 @@ template <int dim>
 VariableQuadFD<dim>::VariableQuadFD(
   const std::shared_ptr<TestParameters<dim>> prm)
   : prm(prm)
+  , kernel(prm)
 {}
 
 template <int dim>
@@ -185,24 +181,7 @@ VariableQuadFD<dim>::operator()(double *x, double *y) const
 
   if (dist_px_py != 0)
     {
-      const double power =
-        (prm->fractional_power.value(px) + prm->fractional_power.value(py)) /
-        2.0;
-      const double pi2 = pow(M_PI, dim/2.);
-      double abs_x = px.norm();
-      double abs_y = py.norm();
-      double gamma_term = gsl_sf_gamma(power);
-      double bessel_order = dim/2. - power;
-      double bessel_x = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
-      double bessel_y = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
-      double term = pow(2.0, 1. - (dim/2. + power));
-      double w_i =  term / (pi2 * gamma_term) *
-                   pow(abs_y, 2. * power) * bessel_y;
-      double w_j = term / (pi2 * gamma_term) *
-                   pow(abs_x, 2. * power) * bessel_x;
-
-      const double coe = sqrt(w_i * w_j);
-      return coe / pow(dist_px_py, dim + 2.0 * power);
+      return kernel.kernel_value(px, py);
     }
   else
     {
@@ -225,24 +204,7 @@ VariableQuadFD<dim>::operator()(
 
       if (dist_px_py != 0)
         {
-          const double power = (prm->fractional_power.value(px) +
-                                prm->fractional_power.value(py)) /
-                               2.0;
-          const double pi2 = pow(M_PI, dim/2.);
-          double abs_x = px.norm();
-          double abs_y = py.norm();
-          double gamma_term = gsl_sf_gamma(power);
-          double bessel_order = dim/2. - power;
-          double bessel_x = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
-          double bessel_y = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
-          double term = pow(2.0, 1. - (dim/2. + power));
-          double w_i =  term / (pi2 * gamma_term) *
-                       pow(abs_y, 2. * power) * bessel_y;
-          double w_j = term / (pi2 * gamma_term) *
-                       pow(abs_x, 2. * power) * bessel_x;
-
-          const double coe = sqrt(w_i * w_j);
-          return coe / pow(dist_px_py, dim + 2.0 * power);
+          return kernel.kernel_value(px, py);
         }
       else
         {
@@ -254,6 +216,8 @@ VariableQuadFD<dim>::operator()(
   return 0;
 }
 
+template class VariableKernelFD<2>;
+template class VariableKernelFD<3>;
 template class VariableFD<2>;
 template class VariableFD<3>;
 template class VariableQuadFD<2>;

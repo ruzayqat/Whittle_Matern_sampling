@@ -10,6 +10,9 @@ namespace ProblemEllipse
   void
   get_gmsh_grid(std::shared_ptr<EllipticProblemParameters<dim>> prm);
 
+  void
+  get_gmsh_disk(std::shared_ptr<TestParameters<2>> prm);
+
   // template <int dim>
   // void
   // read_gmsh_grid(std::shared_ptr<TestParameters<dim>> prm,

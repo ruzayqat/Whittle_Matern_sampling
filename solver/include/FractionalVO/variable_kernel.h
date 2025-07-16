@@ -1,11 +1,28 @@
 #pragma once
 
+#include <deal.II/base/point.h>
+
 #include <deal.II/dofs/dof_handler.h>
 
 #include <h2opus.h>
 
 #include "FractionalVO/h2opus_wrappers.h"
 #include "FractionalVO/parameter.h"
+
+template <int dim>
+class VariableKernelFD
+{
+public:
+  VariableKernelFD(const std::shared_ptr<TestParameters<dim>> prm);
+
+  double
+  kernel_value(const dealii::Point<dim> &px,
+               const dealii::Point<dim> &py) const;
+
+
+private:
+  const std::shared_ptr<TestParameters<dim>> prm;
+};
 
 template <int dim>
 class VariableFD : public H2OpusWrappers::KernelFEM<dim>
@@ -39,8 +56,8 @@ private:
   dealii::Quadrature<dim>                    quad;
   std::vector<dealii::Point<dim>>            quad_points;
   dealii::Vector<double>                     quad_weights;
-  dealii::Vector<double>                     diff_values;
-  dealii::Vector<double>                     power_values;
+
+  VariableKernelFD<dim> kernel;
 };
 
 
@@ -63,4 +80,5 @@ public:
 
 private:
   const std::shared_ptr<TestParameters<dim>> prm;
+  VariableKernelFD<dim>                      kernel;
 };

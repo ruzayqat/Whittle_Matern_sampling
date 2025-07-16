@@ -1,0 +1,11 @@
+/home/ruzayqhm/code_Wnyu_sampling/solver/build/CMakeFiles/indent.dir
+/home/ruzayqhm/code_Wnyu_sampling/solver/build/CMakeFiles/edit_cache.dir
+/home/ruzayqhm/code_Wnyu_sampling/solver/build/CMakeFiles/rebuild_cache.dir
+/home/ruzayqhm/code_Wnyu_sampling/solver/build/source/CMakeFiles/integral-fractional-diffusion-lib.dir
+/home/ruzayqhm/code_Wnyu_sampling/solver/build/source/CMakeFiles/mpi-integral-fractional-diffusion-lib.dir
+/home/ruzayqhm/code_Wnyu_sampling/solver/build/source/CMakeFiles/mpi_main_triangulation.dir
+/home/ruzayqhm/code_Wnyu_sampling/solver/build/source/CMakeFiles/mpi_main_assembling.dir
+/home/ruzayqhm/code_Wnyu_sampling/solver/build/source/CMakeFiles/mpi_main_square.dir
+/home/ruzayqhm/code_Wnyu_sampling/solver/build/source/CMakeFiles/mpi_main_ellipse.dir
+/home/ruzayqhm/code_Wnyu_sampling/solver/build/source/CMakeFiles/edit_cache.dir
+/home/ruzayqhm/code_Wnyu_sampling/solver/build/source/CMakeFiles/rebuild_cache.dir

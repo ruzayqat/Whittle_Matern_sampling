@@ -44,6 +44,7 @@ main(int argc, char *argv[])
   //   }
   // #endif
 
+
   try
     {
       Utilities::MPI::MPI_InitFinalize mpi_initialization(argc, argv, 1);
@@ -67,6 +68,8 @@ main(int argc, char *argv[])
       prm->initialize(RESOURCE_DIR "/tests/mpi_main_cube.prm",
                       RESOURCE_DIR "/tests/used_mpi_main_cube.prm");
 
+      // MPIVariableOrder<dim> problem(prm);
+      // problem.run_random_rhs();
 
       if (prm->solver_parameters.precondition_type == "mg")
         run_multigrid();
@@ -74,7 +77,7 @@ main(int argc, char *argv[])
         {
           MPIVariableOrder<dim> problem(prm);
 
-          problem.run();
+          problem.run_disk();
           problem.get_timer().print_summary();
         }
     }

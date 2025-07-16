@@ -87,7 +87,7 @@ MPIFDProblem<dim>::make_grid()
     const unsigned int              n_vertices = tria_serial.n_vertices();
     H2OpusWrappers::PointCloud<dim> point_cloud(tria_serial, n_vertices);
     TH2OpusKDTree<double, H2OPUS_HWTYPE_CPU> kdtree(
-      &point_cloud, prm->hmatrix_parameters.leaf_size); 
+      &point_cloud, prm->hmatrix_parameters.leaf_size);
     kdtree.buildKDtreeMedianSplit();
 
     std::vector<unsigned int> vertices_subdomain_ids(n_vertices);
@@ -354,7 +354,7 @@ MPIFDProblem<dim>::near_field_assemble_system_one_cell(
   else
     {
       Assert(false,
-             ExcMessage("Vertex-sharing check reaches an impossible case."))
+             ExcMessage("Vertex-sharing check reaches an impossible case."));
     }
 }
 

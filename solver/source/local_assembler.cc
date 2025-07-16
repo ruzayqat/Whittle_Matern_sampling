@@ -12,6 +12,7 @@
 #include <gsl/gsl_sf_bessel.h>
 #include <gsl/gsl_sf_gamma.h>
 
+
 namespace FDAssembler
 {
   using namespace dealii;
@@ -139,7 +140,6 @@ namespace FDAssembler
 
 
 
-
   template <int dim>
   void
   disjoint_cells_assembler(
@@ -190,29 +190,31 @@ namespace FDAssembler
       {
         const auto   quad_i = scratch.fev_i.quadrature_point(qi);
         const auto   JxW_i  = scratch.fev_i.JxW(qi);
-        const double diff_i = prm->diffusion.value(quad_i);
         const double s_i    = prm->fractional_power.value(quad_i);
-        double abs_x = quad_i.norm();
+        double       abs_x  = quad_i.norm();
 
         for (unsigned int qj = 0; qj < n_quad_j; ++qj)
           {
-            const auto   quad_j = scratch.fev_j.quadrature_point(qj);
-            const auto   JxW_j  = scratch.fev_j.JxW(qj);
-            const double s_j    = prm->fractional_power.value(quad_j);
-            const double diff_j = prm->diffusion.value(quad_j);
-            double abs_y = quad_j.norm();
-            double gamma_term = gsl_sf_gamma((s_i + s_j) / 2.0);
-            double bessel_order = (dim - s_i - s_j) / 2.0;
-            double bessel_x = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
-            double bessel_y = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
+            const auto   quad_j       = scratch.fev_j.quadrature_point(qj);
+            const auto   JxW_j        = scratch.fev_j.JxW(qj);
+            const double s_j          = prm->fractional_power.value(quad_j);
+            double       abs_y        = quad_j.norm();
+            double       gamma_term   = gsl_sf_gamma((s_i + s_j) / 2.0);
+            double       bessel_order = (dim - s_i - s_j) / 2.0;
+            double       bessel_x =
+              gsl_sf_bessel_Knu(bessel_order,
+                                sqrt(prm->constants.kappa) * abs_x);
+            double bessel_y =
+              gsl_sf_bessel_Knu(bessel_order,
+                                sqrt(prm->constants.kappa) * abs_y);
             double term = pow(2.0, 1. - (dim + s_i + s_j) / 2.0);
-            double w_i =  term / (pi2 * gamma_term) *
-                         pow(abs_y, s_i + s_j) * bessel_y;
-            double w_j = term / (pi2 * gamma_term) *
-                         pow(abs_x, s_i + s_j) * bessel_x;
+            double w_i =
+              term / (pi2 * gamma_term) * pow(abs_y, s_i + s_j) * bessel_y;
+            double w_j =
+              term / (pi2 * gamma_term) * pow(abs_x, s_i + s_j) * bessel_x;
 
-            const double kernel = sqrt(w_i * w_j) /
-                                  pow(quad_j.distance(quad_i), dim + s_i + s_j);
+            const double kernel =
+              sqrt(w_i * w_j) / pow(quad_j.distance(quad_i), dim + s_i + s_j);
 
             for (unsigned int k = 0; k < dofs_per_cell * 2; ++k)
               {
@@ -363,18 +365,20 @@ namespace FDAssembler
           const double power_q_1 = (prm->fractional_power.value(x_q_1) +
                                     prm->fractional_power.value(y_q_1)) /
                                    2.;
-          double abs_x = x_q_1.norm();
-          double abs_y = y_q_1.norm();
-          double gamma_term = gsl_sf_gamma(power_q_1);
-          double bessel_order = dim/2.0 - power_q_1;
-          double bessel_x = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
-          double bessel_y = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
-          double term = pow(2.0, 1. - (dim/2.0 + power_q_1));
+          double abs_x        = x_q_1.norm();
+          double abs_y        = y_q_1.norm();
+          double gamma_term   = gsl_sf_gamma(power_q_1);
+          double bessel_order = dim / 2.0 - power_q_1;
+          double bessel_x =
+            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
+          double bessel_y =
+            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
+          double term = pow(2.0, 1. - (dim / 2.0 + power_q_1));
 
-          double w_i = term / (pi2 * gamma_term) *
-                       pow(abs_y, 2.0 * power_q_1) * bessel_y;
-          double w_j = term / (pi2 * gamma_term) *
-                       pow(abs_x, 2.0 * power_q_1) * bessel_x;
+          double w_i =
+            term / (pi2 * gamma_term) * pow(abs_y, 2.0 * power_q_1) * bessel_y;
+          double w_j =
+            term / (pi2 * gamma_term) * pow(abs_x, 2.0 * power_q_1) * bessel_x;
           const double coe1 = sqrt(w_i * w_j);
 
           const double kernel1 =
@@ -403,18 +407,20 @@ namespace FDAssembler
           const double     power_q_2 = (prm->fractional_power.value(x_q_2) +
                                     prm->fractional_power.value(y_q_2)) /
                                    2.;
-          abs_x = x_q_2.norm();
-          abs_y = y_q_2.norm();
-          gamma_term = gsl_sf_gamma(power_q_2);
-          bessel_order = dim/2.0 - power_q_2;
-          bessel_x = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
-          bessel_y = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
-          term = pow(2.0, 1. - (dim/2.0 + power_q_2));
+          abs_x        = x_q_2.norm();
+          abs_y        = y_q_2.norm();
+          gamma_term   = gsl_sf_gamma(power_q_2);
+          bessel_order = dim / 2.0 - power_q_2;
+          bessel_x =
+            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
+          bessel_y =
+            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
+          term = pow(2.0, 1. - (dim / 2.0 + power_q_2));
 
-          w_i = term / (pi2 * gamma_term) *
-                       pow(abs_y, 2.0 * power_q_2) * bessel_y;
-          w_j = term / (pi2 * gamma_term) *
-                       pow(abs_x, 2.0 * power_q_2) * bessel_x;
+          w_i =
+            term / (pi2 * gamma_term) * pow(abs_y, 2.0 * power_q_2) * bessel_y;
+          w_j =
+            term / (pi2 * gamma_term) * pow(abs_x, 2.0 * power_q_2) * bessel_x;
           const double coe2 = sqrt(w_i * w_j);
 
           const double kernel2 =
@@ -576,7 +582,7 @@ namespace FDAssembler
     auto v  = std::get<2>(B);
 
     // todo: optimize by switch the loop order
-    const double pi2 = pow(M_PI, dim/2.);
+    const double pi2 = pow(M_PI, dim / 2.);
     for (unsigned int qxi = 0; qxi < quad_xi.size(); ++qxi)
       for (unsigned int qeta = 0; qeta < quad_eta.size(); ++qeta)
         {
@@ -585,18 +591,20 @@ namespace FDAssembler
           const double     power_q_1 = (prm->fractional_power.value(x_q_1) +
                                     prm->fractional_power.value(y_q_1)) /
                                    2.;
-          double abs_x = x_q_1.norm();
-          double abs_y = y_q_1.norm();
-          double gamma_term = gsl_sf_gamma(power_q_1);
-          double bessel_order = dim/2.0 - power_q_1;
-          double bessel_x = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
-          double bessel_y = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
-          double term = pow(2.0, 1. - (dim/2.0 + power_q_1));
+          double abs_x        = x_q_1.norm();
+          double abs_y        = y_q_1.norm();
+          double gamma_term   = gsl_sf_gamma(power_q_1);
+          double bessel_order = dim / 2.0 - power_q_1;
+          double bessel_x =
+            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
+          double bessel_y =
+            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
+          double term = pow(2.0, 1. - (dim / 2.0 + power_q_1));
 
-          double w_i = term / (pi2 * gamma_term) *
-                       pow(abs_y, 2.0 * power_q_1) * bessel_y;
-          double w_j = term / (pi2 * gamma_term) *
-                       pow(abs_x, 2.0 * power_q_1) * bessel_x;
+          double w_i =
+            term / (pi2 * gamma_term) * pow(abs_y, 2.0 * power_q_1) * bessel_y;
+          double w_j =
+            term / (pi2 * gamma_term) * pow(abs_x, 2.0 * power_q_1) * bessel_x;
           const double coe1 = sqrt(w_i * w_j);
 
           std::vector<double> psi_q_1(be1.n());
@@ -620,18 +628,20 @@ namespace FDAssembler
           const double     power_q_2 = (prm->fractional_power.value(x_q_2) +
                                     prm->fractional_power.value(y_q_2)) /
                                    2.;
-          abs_x = x_q_2.norm();
-          abs_y = y_q_2.norm();
-          gamma_term = gsl_sf_gamma(power_q_2);
-          bessel_order = dim/2.0 - power_q_2;
-          bessel_x = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
-          bessel_y = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
-          term = pow(2.0, 1. - (dim/2.0 + power_q_2));
+          abs_x        = x_q_2.norm();
+          abs_y        = y_q_2.norm();
+          gamma_term   = gsl_sf_gamma(power_q_2);
+          bessel_order = dim / 2.0 - power_q_2;
+          bessel_x =
+            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
+          bessel_y =
+            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
+          term = pow(2.0, 1. - (dim / 2.0 + power_q_2));
 
-          w_i = term / (pi2 * gamma_term) *
-                       pow(abs_y, 2.0 * power_q_2) * bessel_y;
-          w_j = term / (pi2 * gamma_term) *
-                       pow(abs_x, 2.0 * power_q_2) * bessel_x;
+          w_i =
+            term / (pi2 * gamma_term) * pow(abs_y, 2.0 * power_q_2) * bessel_y;
+          w_j =
+            term / (pi2 * gamma_term) * pow(abs_x, 2.0 * power_q_2) * bessel_x;
           const double coe2 = sqrt(w_i * w_j);
 
           std::vector<double> psi_q_2(be2.n());
@@ -655,18 +665,20 @@ namespace FDAssembler
           const double     power_q_3 = (prm->fractional_power.value(x_q_3) +
                                     prm->fractional_power.value(y_q_3)) /
                                    2.;
-          abs_x = x_q_3.norm();
-          abs_y = y_q_3.norm();
-          gamma_term = gsl_sf_gamma(power_q_3);
-          bessel_order = dim/2.0 - power_q_3;
-          bessel_x = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
-          bessel_y = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
-          term = pow(2.0, 1. - (dim/2.0 + power_q_3));
+          abs_x        = x_q_3.norm();
+          abs_y        = y_q_3.norm();
+          gamma_term   = gsl_sf_gamma(power_q_3);
+          bessel_order = dim / 2.0 - power_q_3;
+          bessel_x =
+            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
+          bessel_y =
+            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
+          term = pow(2.0, 1. - (dim / 2.0 + power_q_3));
 
-          w_i = term / (pi2 * gamma_term) *
-                       pow(abs_y, 2.0 * power_q_3) * bessel_y;
-          w_j = term / (pi2 * gamma_term) *
-                       pow(abs_x, 2.0 * power_q_3) * bessel_x;
+          w_i =
+            term / (pi2 * gamma_term) * pow(abs_y, 2.0 * power_q_3) * bessel_y;
+          w_j =
+            term / (pi2 * gamma_term) * pow(abs_x, 2.0 * power_q_3) * bessel_x;
           const double coe3 = sqrt(w_i * w_j);
 
           std::vector<double> psi_q_3(be3.n());
@@ -690,18 +702,20 @@ namespace FDAssembler
           const double     power_q_4 = (prm->fractional_power.value(x_q_4) +
                                     prm->fractional_power.value(y_q_4)) /
                                    2.;
-          abs_x = x_q_4.norm();
-          abs_y = y_q_4.norm();
-          gamma_term = gsl_sf_gamma(power_q_4);
-          bessel_order = dim/2.0 - power_q_4;
-          bessel_x = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
-          bessel_y = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
-          term = pow(2.0, 1. - (dim/2.0 + power_q_4));
+          abs_x        = x_q_4.norm();
+          abs_y        = y_q_4.norm();
+          gamma_term   = gsl_sf_gamma(power_q_4);
+          bessel_order = dim / 2.0 - power_q_4;
+          bessel_x =
+            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
+          bessel_y =
+            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
+          term = pow(2.0, 1. - (dim / 2.0 + power_q_4));
 
-          w_i = term / (pi2 * gamma_term) *
-                       pow(abs_y, 2.0 * power_q_4) * bessel_y;
-          w_j = term / (pi2 * gamma_term) *
-                       pow(abs_x, 2.0 * power_q_4) * bessel_x;
+          w_i =
+            term / (pi2 * gamma_term) * pow(abs_y, 2.0 * power_q_4) * bessel_y;
+          w_j =
+            term / (pi2 * gamma_term) * pow(abs_x, 2.0 * power_q_4) * bessel_x;
           const double coe4 = sqrt(w_i * w_j);
 
           std::vector<double> psi_q_4(be4.n());
@@ -725,18 +739,20 @@ namespace FDAssembler
           const double     power_q_5 = (prm->fractional_power.value(x_q_5) +
                                     prm->fractional_power.value(y_q_5)) /
                                    2.;
-          abs_x = x_q_5.norm();
-          abs_y = y_q_5.norm();
-          gamma_term = gsl_sf_gamma(power_q_5);
-          bessel_order = dim/2.0 - power_q_5;
-          bessel_x = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
-          bessel_y = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
-          term = pow(2.0, 1. - (dim/2.0 + power_q_5));
+          abs_x        = x_q_5.norm();
+          abs_y        = y_q_5.norm();
+          gamma_term   = gsl_sf_gamma(power_q_5);
+          bessel_order = dim / 2.0 - power_q_5;
+          bessel_x =
+            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
+          bessel_y =
+            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
+          term = pow(2.0, 1. - (dim / 2.0 + power_q_5));
 
-          w_i = term / (pi2 * gamma_term) *
-                       pow(abs_y, 2.0 * power_q_5) * bessel_y;
-          w_j = term / (pi2 * gamma_term) *
-                       pow(abs_x, 2.0 * power_q_5) * bessel_x;
+          w_i =
+            term / (pi2 * gamma_term) * pow(abs_y, 2.0 * power_q_5) * bessel_y;
+          w_j =
+            term / (pi2 * gamma_term) * pow(abs_x, 2.0 * power_q_5) * bessel_x;
           const double coe5 = sqrt(w_i * w_j);
 
           std::vector<double> psi_q_5(be5.n());
@@ -857,7 +873,7 @@ namespace FDAssembler
     compute_be_quad_point(unit_q_2_y, cell_q_2_y, cell, 0);
     compute_be_quad_point(unit_q_3_y, cell_q_3_y, cell, 0);
 
-    const double pi2 = pow(M_PI, dim/2.);
+    const double pi2 = pow(M_PI, dim / 2.);
     for (unsigned int qxi = 0; qxi < quad_xi.size(); ++qxi)
       for (unsigned int qeta = 0; qeta < quad_eta.size(); ++qeta)
         {
@@ -869,20 +885,20 @@ namespace FDAssembler
           const double     power_q_1 = (prm->fractional_power.value(x_q_1) +
                                     prm->fractional_power.value(y_q_1)) /
                                    2.;
-          double abs_x = x_q_1.norm();
-          double abs_y = y_q_1.norm();
-          double gamma_term = gsl_sf_gamma(power_q_1);
-          double bessel_order = dim/2.0 - power_q_1;
-          double bessel_x = gsl_sf_bessel_Knu(bessel_order, 
-                                  sqrt(prm->constants.kappa) * abs_x);
-          double bessel_y = gsl_sf_bessel_Knu(bessel_order, 
-                                  sqrt(prm->constants.kappa) * abs_y);
-          double term = pow(2.0, 1. - (dim/2.0 + power_q_1));
+          double abs_x        = x_q_1.norm();
+          double abs_y        = y_q_1.norm();
+          double gamma_term   = gsl_sf_gamma(power_q_1);
+          double bessel_order = dim / 2.0 - power_q_1;
+          double bessel_x =
+            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
+          double bessel_y =
+            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
+          double term = pow(2.0, 1. - (dim / 2.0 + power_q_1));
 
-          double w_i = term / (pi2 * gamma_term) *
-                       pow(abs_y, 2.0 * power_q_1) * bessel_y;
-          double w_j = term / (pi2 * gamma_term) *
-                       pow(abs_x, 2.0 * power_q_1) * bessel_x;
+          double w_i =
+            term / (pi2 * gamma_term) * pow(abs_y, 2.0 * power_q_1) * bessel_y;
+          double w_j =
+            term / (pi2 * gamma_term) * pow(abs_x, 2.0 * power_q_1) * bessel_x;
           const double coe1 = sqrt(w_i * w_j);
 
           std::vector<double> psi_q_1(be1.n());
@@ -909,18 +925,20 @@ namespace FDAssembler
           const double     power_q_2 = (prm->fractional_power.value(x_q_2) +
                                     prm->fractional_power.value(y_q_2)) /
                                    2.;
-          abs_x = x_q_2.norm();
-          abs_y = y_q_2.norm();
-          gamma_term = gsl_sf_gamma(power_q_2);
-          bessel_order = dim/2.0 - power_q_2;
-          bessel_x = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
-          bessel_y = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
-          term = pow(2.0, 1. - (dim/2.0 + power_q_2));
+          abs_x        = x_q_2.norm();
+          abs_y        = y_q_2.norm();
+          gamma_term   = gsl_sf_gamma(power_q_2);
+          bessel_order = dim / 2.0 - power_q_2;
+          bessel_x =
+            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
+          bessel_y =
+            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
+          term = pow(2.0, 1. - (dim / 2.0 + power_q_2));
 
-          w_i = term / (pi2 * gamma_term) *
-                       pow(abs_y, 2.0 * power_q_2) * bessel_y;
-          w_j = term / (pi2 * gamma_term) *
-                       pow(abs_x, 2.0 * power_q_2) * bessel_x;
+          w_i =
+            term / (pi2 * gamma_term) * pow(abs_y, 2.0 * power_q_2) * bessel_y;
+          w_j =
+            term / (pi2 * gamma_term) * pow(abs_x, 2.0 * power_q_2) * bessel_x;
           const double coe2 = sqrt(w_i * w_j);
 
 
@@ -947,18 +965,20 @@ namespace FDAssembler
           const double     power_q_3 = (prm->fractional_power.value(x_q_3) +
                                     prm->fractional_power.value(y_q_3)) /
                                    2.;
-          abs_x = x_q_3.norm();
-          abs_y = y_q_3.norm();
-          gamma_term = gsl_sf_gamma(power_q_3);
-          bessel_order = dim/2.0 - power_q_3;
-          bessel_x = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
-          bessel_y = gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
-          term = pow(2.0, 1. - (dim/2.0 + power_q_3));
+          abs_x        = x_q_3.norm();
+          abs_y        = y_q_3.norm();
+          gamma_term   = gsl_sf_gamma(power_q_3);
+          bessel_order = dim / 2.0 - power_q_3;
+          bessel_x =
+            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
+          bessel_y =
+            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
+          term = pow(2.0, 1. - (dim / 2.0 + power_q_3));
 
-          w_i = term / (pi2 * gamma_term) *
-                       pow(abs_y, 2.0 * power_q_3) * bessel_y;
-          w_j = term / (pi2 * gamma_term) *
-                       pow(abs_x, 2.0 * power_q_3) * bessel_x;
+          w_i =
+            term / (pi2 * gamma_term) * pow(abs_y, 2.0 * power_q_3) * bessel_y;
+          w_j =
+            term / (pi2 * gamma_term) * pow(abs_x, 2.0 * power_q_3) * bessel_x;
           const double coe3 = sqrt(w_i * w_j);
 
           std::vector<double> psi_q_3(be3.n());
@@ -992,7 +1012,8 @@ namespace FDAssembler
 
     const unsigned int n_quad_x      = scratch.fev.get_quadrature().size();
     const unsigned int dofs_per_cell = scratch.fev.get_fe().dofs_per_cell;
-    const double       radius_square = 1.0;
+    const double       domain_size = prm->triangulation_parameters.domain_size;
+    const double       radius_square = domain_size * domain_size;
 
     // initialize the task data including the DoF index for each vertex.
     task.local_matrix = 0;
@@ -1008,13 +1029,23 @@ namespace FDAssembler
     for (unsigned int q = 0; q < quad_theta.size(); ++q)
       q_theta[q][0] = 2. * numbers::PI * quad_theta.point(q)[0];
 
+    const double power = prm->fractional_power.value(Point<dim>());
+    const double kappa = prm->constants.kappa;
+
+    const double coe = 0.5 * std::pow(2.0, 1. - dim / 2. + power) *
+                       std::pow(kappa, dim / 2 + power) /
+                       std::pow(numbers::PI, dim / 2) /
+                       std::fabs(gsl_sf_gamma(-power));
+
+    // const double coe = pow(2.0, 2 * power - 1) * gsl_sf_gamma(dim / 2 +
+    // power) /
+    //                    pow(numbers::PI, dim / 2) /
+    //                    std::fabs(gsl_sf_gamma(-power));
     for (unsigned int qx = 0; qx < n_quad_x; ++qx)
       {
-        const auto   q_x   = scratch.fev.quadrature_point(qx);
-        const auto   JxW   = scratch.fev.JxW(qx);
-        const auto   power = prm->fractional_power.value(q_x);
-        const double coe   = prm->coefficient.value(q_x);
-        double       psi   = 0;
+        const auto q_x = scratch.fev.quadrature_point(qx);
+        const auto JxW = scratch.fev.JxW(qx);
+        double     psi = 0;
         for (unsigned int qtheta = 0; qtheta < quad_theta.size(); ++qtheta)
           {
             const double polar_sum = q_x[0] * cos(q_theta[qtheta][0]) +
@@ -1022,15 +1053,27 @@ namespace FDAssembler
             const double rho =
               sqrt(polar_sum * polar_sum + radius_square - q_x.square()) -
               polar_sum;
-            psi += 1. / (pow(rho, 2. * power) * (2 * power)) *
+            const double bessel_I_positive =
+              gsl_sf_bessel_Inu(power, kappa * rho);
+            const double bessel_I_negative =
+              gsl_sf_bessel_Knu(power, kappa * rho) * sin(power * numbers::PI) /
+                numbers::PI * 2.0 +
+              bessel_I_positive;
+
+            psi += coe * 0.5 * pow(rho, -power) / kappa *
+                   (bessel_I_negative * gsl_sf_gamma(power) *
+                      gsl_sf_gamma(1 - power) +
+                    bessel_I_positive * gsl_sf_gamma(-power) *
+                      gsl_sf_gamma(1 + power)) *
                    quad_theta.weight(qtheta) * 2 * numbers::PI;
+            // psi += coe / (pow(rho, 2. * power) * (2 * power)) *
+            //        quad_theta.weight(qtheta) * 2 * numbers::PI;
           }
         for (unsigned int k = 0; k < dofs_per_cell; ++k)
           for (unsigned int l = 0; l < dofs_per_cell; ++l)
             {
               task.local_matrix(k, l) += psi * scratch.fev.shape_value(k, qx) *
-                                         scratch.fev.shape_value(l, qx) * JxW *
-                                         coe;
+                                         scratch.fev.shape_value(l, qx) * JxW;
             }
       }
   }

@@ -34,6 +34,7 @@
 
 #include "FractionalVO/local_assembler.h"
 #include "FractionalVO/parameter.h"
+#include "FractionalVO/spde_utilities.h"
 
 template <int dim>
 class MPIVariableOrder : public dealii::Subscriptor
@@ -61,6 +62,9 @@ public:
     compute_rhs();
     assemble_system();
   }
+
+  void
+  run_random_problem();
 
   dealii::TimerOutput &
   get_timer()
@@ -198,10 +202,17 @@ public:
   assemble_system();
 
   void
+  assemble_complement();
+
+  void
   solve();
 
   void
   output_results() const;
+
+  void
+  compute_error(
+    const std::function<double(const dealii::Point<dim> &)> &exact_solution);
 
 protected:
   std::shared_ptr<TestParameters<dim>> prm;
@@ -246,6 +257,8 @@ protected:
   std::vector<unsigned int> serial_parallel_cell_index_map;
   std::vector<unsigned int> serial_cell_subdomain_ids;
 
+  dealii::spde::DistributedRandomVectorGenerator<dim> random_generator;
+
   dealii::TimerOutput timer;
 
 protected:
@@ -254,9 +267,6 @@ protected:
     const typename dealii::DoFHandler<dim>::active_cell_iterator &cell_j,
     FDAssembler::CellAssemblingScratchData<dim>                  &scratch,
     FDAssembler::PerTaskData<dim>                                &task);
-
-  void
-  assemble_complement();
 
   void
   near_field_copy_local_to_global(const FDAssembler::PerTaskData<dim> &task);
@@ -366,45 +376,6 @@ VOJacobi<VOMatrixType>::vmult(
       }
   dst.compress(dealii::VectorOperation::insert);
 }
-
-
-class InverseMatrix : public dealii::Subscriptor
-{
-public:
-  using VectorType = dealii::TrilinosWrappers::MPI::Vector;
-  using MatrixType = dealii::TrilinosWrappers::SparseMatrix;
-  // using PreconditionerType = dealii::TrilinosWrappers::PreconditionAMG;
-  using PreconditionerType = dealii::PreconditionIdentity;
-
-  InverseMatrix(const MatrixType &m, const PreconditionerType &preconditioner);
-
-  void
-  vmult(VectorType &dst, const VectorType &src) const;
-
-private:
-  const dealii::SmartPointer<const MatrixType>         matrix;
-  const dealii::SmartPointer<const PreconditionerType> preconditioner;
-};
-
-
-InverseMatrix::InverseMatrix(const MatrixType         &m,
-                             const PreconditionerType &preconditioner)
-  : matrix(&m)
-  , preconditioner(&preconditioner)
-{}
-
-void
-InverseMatrix::vmult(VectorType &dst, const VectorType &src) const
-{
-  dealii::SolverControl        solver_control(src.size(), 1e-14);
-  dealii::SolverCG<VectorType> cg(solver_control);
-
-  dst = 0;
-
-  cg.solve(*matrix, dst, src, *preconditioner);
-}
-
-
 
 template <int dim>
 class MGSimplexNestedTransfer

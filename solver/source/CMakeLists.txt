@@ -11,6 +11,8 @@ set(_sources
 	dealii_utilities.cc
 	variable_kernel.cc
 	mg_tools.cc
+	singular_integral_tools.cc
+	inverse_matrix.cc
 )
 
 set(_mpi_sources
@@ -24,6 +26,9 @@ set(_mpi_sources
 	mpi_variable_order.cc
 	mg_tools.cc
 	gmsh_ellipse.cc
+	spde_utilities.cc
+	singular_integral_tools.cc
+	inverse_matrix.cc
 )
 
 file(GLOB_RECURSE _headers ../include/*.h)
@@ -31,6 +36,7 @@ file(GLOB_RECURSE _headers ../include/*.h)
 set(_deps 
 	${h2opus_LIBRARY}
 	${GMSH_LIBRARY}
+	Eigen3::Eigen
 )
 
 add_library(${_target} SHARED ${_sources} ${_headers})

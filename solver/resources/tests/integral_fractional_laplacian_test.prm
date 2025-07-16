@@ -31,5 +31,5 @@ subsection Quadrature Settings
 end
 subsection Triangulation settings
   set Boundary mapping degree      = 1
-  set Number of global refinements = 3
+  set Number of global refinements = 1
 end
