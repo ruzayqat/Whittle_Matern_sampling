@@ -202,10 +202,17 @@ public:
   assemble_system();
 
   void
+  assemble_complement();
+
+  void
   solve();
 
   void
   output_results() const;
+
+  void
+  compute_error(
+    const std::function<double(const dealii::Point<dim> &)> &exact_solution);
 
 protected:
   std::shared_ptr<TestParameters<dim>> prm;
@@ -260,9 +267,6 @@ protected:
     const typename dealii::DoFHandler<dim>::active_cell_iterator &cell_j,
     FDAssembler::CellAssemblingScratchData<dim>                  &scratch,
     FDAssembler::PerTaskData<dim>                                &task);
-
-  void
-  assemble_complement();
 
   void
   near_field_copy_local_to_global(const FDAssembler::PerTaskData<dim> &task);

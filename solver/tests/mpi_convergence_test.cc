@@ -1,8 +1,10 @@
-#include "deal.II/grid/grid_in.h"
-#include "deal.II/grid/grid_out.h"
+#include <deal.II/grid/grid_in.h>
+#include <deal.II/grid/grid_out.h>
 
 #include <deal.II/numerics/data_out.h>
 
+#include <gsl/gsl_sf_bessel.h>
+#include <gsl/gsl_sf_gamma.h>
 #include <gtest/gtest.h>
 
 #include "FractionalVO/gmsh_ellipse.h"
@@ -11,54 +13,124 @@
 
 using namespace dealii;
 
-TEST(MPIConvergenceTest, TestRun)
+TEST(MPIConvergenceTest, TestExponentialFunction)
 {
   const unsigned int dim = 2;
   auto               prm = std::make_shared<TestParameters<dim>>();
 
-  prm->initialize(RESOURCE_DIR "/tests/mpi_convergence_test.prm",
-                  RESOURCE_DIR "/tests/used_mpi_convergence_test.prm");
+  prm->initialize(RESOURCE_DIR "/tests/mpi_exponential_function_test.prm",
+                  RESOURCE_DIR "/tests/used_mpi_exponential_function_test.prm");
 
   MPIVariableOrder<dim> problem(prm);
-
-  problem.run_disk();
-  problem.get_timer().print_summary();
-}
-
-TEST(MPIConvergenceTest, TestGmsh)
-{
-  const unsigned int dim = 2;
-  auto               prm = std::make_shared<TestParameters<dim>>();
-
-  prm->initialize(RESOURCE_DIR "/tests/mpi_convergence_test.prm",
-                  RESOURCE_DIR "/tests/used_mpi_convergence_test.prm");
 
   if (Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0)
     ProblemEllipse::get_gmsh_disk(prm);
 
-  // MPIVariableOrder<dim> problem(prm);
-  // problem.make_grid();
+  problem.make_grid();
+  problem.setup_system();
 
-  // std::cout << "TEST" << std::endl;
+  // compute rhs with a given rhs function
+  const double kappa = prm->constants.kappa;
+  const double s     = prm->fractional_power.value(Point<dim>());
 
-  // auto &dof_handler = problem.get_dof_handler();
+  {
+    const double coe = gsl_sf_gamma((dim + 1.) / 2.) /
+                       gsl_sf_gamma((dim + 1.) / 2. - s) / sqrt(numbers::PI) *
+                       pow(2., s + 0.5) * pow(kappa, s + 0.5);
 
-  // dof_handler.distribute_dofs(problem.get_fe());
-  // auto       &triangulation = problem.get_triangulation();
-  // const auto &mapping       = problem.get_fe_mapping();
-  // {
-  //   DataOut<dim> data_out;
-  //   data_out.attach_dof_handler(dof_handler);
+    std::function<double(const Point<dim> &)> rhs_function =
+      [&coe, &kappa, &s](const Point<dim> &p) {
+        const double x = p.norm();
+        return coe * pow(x, 0.5 - s) * gsl_sf_bessel_Knu(s - 0.5, kappa * x);
+      };
 
-  //   Vector<float> subdomain(triangulation.n_active_cells());
-  //   for (unsigned int i = 0; i < subdomain.size(); ++i)
-  //     subdomain(i) = triangulation.locally_owned_subdomain();
-  //   data_out.add_data_vector(subdomain, "subdomain");
+    auto       &rhs                   = problem.get_rhs();
+    const auto &mapping               = problem.get_fe_mapping();
+    const auto &fe                    = problem.get_fe();
+    const auto &quadrature_formula    = problem.get_quadrature();
+    const auto &far_field_constraints = problem.get_constraints();
+    const auto &dof_handler           = problem.get_dof_handler();
 
-  //   std::cout << "TEST" << std::endl;
+    rhs = 0;
+    FEValues<dim> fe_values(mapping,
+                            fe,
+                            quadrature_formula,
+                            update_values | update_quadrature_points |
+                              update_JxW_values);
 
-  //   data_out.build_patches(mapping);
+    const unsigned int                   dofs_per_cell = fe.dofs_per_cell;
+    std::vector<types::global_dof_index> local_indices(dofs_per_cell);
 
-  //   data_out.write_vtu_with_pvtu_record("./", "mpi_grid", 0, MPI_COMM_WORLD);
-  // }
+    Vector<double> cell_rhs(dofs_per_cell);
+    for (const auto &cell : dof_handler.active_cell_iterators())
+      if (cell->is_locally_owned() && cell->material_id() != 1)
+        {
+          fe_values.reinit(cell);
+          cell->get_dof_indices(local_indices);
+
+          cell_rhs = 0;
+          for (unsigned int q = 0; q < quadrature_formula.size(); ++q)
+            {
+              const double JxW        = fe_values.JxW(q);
+              const auto   quad_point = fe_values.quadrature_point(q);
+              const double f          = rhs_function(quad_point);
+
+              for (unsigned int i = 0; i < dofs_per_cell; ++i)
+                {
+                  const double U = fe_values.shape_value(i, q);
+                  cell_rhs[i] += U * f * JxW;
+                }
+            }
+          far_field_constraints.distribute_local_to_global(cell_rhs,
+                                                           local_indices,
+                                                           rhs);
+        }
+    rhs.compress(VectorOperation::add);
+    far_field_constraints.distribute(rhs);
+  }
+  problem.assemble_system();
+  problem.assemble_complement();
+  problem.solve();
+  problem.output_results();
+
+  const std::function<double(const Point<dim> &)> test_sol_function =
+    [&kappa](const Point<dim> &p) { return exp(-kappa * p.norm()); };
+
+  problem.compute_error(test_sol_function);
+
+  problem.get_timer().print_summary();
+}
+
+TEST(MPIConvergenceTest, TestKappaZero)
+{
+  const unsigned int dim = 2;
+  auto               prm = std::make_shared<TestParameters<dim>>();
+
+  prm->initialize(RESOURCE_DIR "/tests/mpi_kappa_zero_test.prm",
+                  RESOURCE_DIR "/tests/used_mpi_kappa_zero_test.prm.prm");
+
+  MPIVariableOrder<dim> problem(prm);
+
+  problem.make_grid();
+  problem.setup_system();
+  problem.compute_rhs();
+  problem.assemble_system();
+  problem.assemble_complement();
+  problem.solve();
+  problem.output_results();
+
+  const double power = prm->fractional_power.value(Point<2>());
+  const double coe =
+    pow(2, -2. * power) / (std::tgamma(1 + power) * std::tgamma(1 + power));
+  std::function<double(const Point<2> &)> test_sol_function =
+    [&coe, &power](const Point<2> &p) {
+      if (p.norm() < 1)
+        return coe * pow(1 - p.norm() * p.norm(), power);
+      else
+        return 0.;
+    };
+
+  problem.compute_error(test_sol_function);
+
+  problem.get_timer().print_summary();
 }

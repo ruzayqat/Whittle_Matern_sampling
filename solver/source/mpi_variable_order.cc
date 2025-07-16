@@ -1376,84 +1376,17 @@ MPIVariableOrder<dim>::solve()
   timer.leave_subsection();
 }
 
-
 template <int dim>
 void
-MPIVariableOrder<dim>::run_disk()
+MPIVariableOrder<dim>::compute_error(
+  const std::function<double(const Point<dim> &)> &exact_solution)
 {
-  if (Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
-    ProblemEllipse::get_gmsh_disk(prm);
-  make_grid();
-  setup_system();
-
-  // compute rhs with a given rhs function
-  const double kappa = prm->constants.kappa;
-  const double s     = prm->fractional_power.value(Point<dim>());
-
-  {
-    const double coe = gsl_sf_gamma((dim + 1.) / 2.) /
-                       gsl_sf_gamma((dim + 1.) / 2. - s) / sqrt(numbers::PI) *
-                       pow(2., s + 0.5) * pow(kappa, s + 0.5);
-
-    std::function<double(const Point<dim> &)> rhs_function =
-      [&coe, &kappa, &s](const Point<dim> &p) {
-        const double x = p.norm();
-        return coe * pow(x, 0.5 - s) * gsl_sf_bessel_Knu(s - 0.5, kappa * x);
-      };
-
-
-    rhs = 0;
-    FEValues<dim> fe_values(mapping,
-                            fe,
-                            quadrature_formula,
-                            update_values | update_quadrature_points |
-                              update_JxW_values);
-
-    const unsigned int                   dofs_per_cell = fe.dofs_per_cell;
-    std::vector<types::global_dof_index> local_indices(dofs_per_cell);
-
-    Vector<double> cell_rhs(dofs_per_cell);
-    for (const auto &cell : dof_handler.active_cell_iterators())
-      if (cell->is_locally_owned() && cell->material_id() != 1)
-        {
-          fe_values.reinit(cell);
-          cell->get_dof_indices(local_indices);
-
-          cell_rhs = 0;
-          for (unsigned int q = 0; q < quadrature_formula.size(); ++q)
-            {
-              const double JxW        = fe_values.JxW(q);
-              const auto   quad_point = fe_values.quadrature_point(q);
-              const double f          = rhs_function(quad_point);
-
-              for (unsigned int i = 0; i < dofs_per_cell; ++i)
-                {
-                  const double U = fe_values.shape_value(i, q);
-                  cell_rhs[i] += U * f * JxW;
-                }
-            }
-          far_field_constraints.distribute_local_to_global(cell_rhs,
-                                                           local_indices,
-                                                           rhs);
-        }
-    rhs.compress(VectorOperation::add);
-    far_field_constraints.distribute(rhs);
-  }
-  assemble_system();
-  assemble_complement();
-  solve();
-  output_results();
-
-
-  std::function<double(const Point<dim> &)> test_sol_function =
-    [&kappa](const Point<dim> &p) { return exp(-kappa * p.norm()); };
-
   TrilinosWrappers::MPI::Vector locally_relevant_solution(locally_owned_dofs,
                                                           locally_relevant_dofs,
                                                           mpi_communicator);
   locally_relevant_solution = solution;
   auto sol_function =
-    std::make_shared<ScalarFunctionFromFunctionObject<dim>>(test_sol_function);
+    std::make_shared<ScalarFunctionFromFunctionObject<dim>>(exact_solution);
   Vector<float> difference_per_cell_l2(triangulation.n_active_cells());
   VectorTools::integrate_difference(mapping,
                                     dof_handler,
@@ -1467,6 +1400,7 @@ MPIVariableOrder<dim>::run_disk()
                                                    VectorTools::L2_norm);
 
   pcout << " L2 error: " << error << std::endl;
+
 
 
   // QWitherdenVincentSimplex<dim> err_quad(2);
@@ -1500,6 +1434,20 @@ MPIVariableOrder<dim>::run_disk()
   //            Utilities::MPI::sum(energy_error_by_processor,
   //            mpi_communicator))
   //       << std::endl;
+}
+
+
+template <int dim>
+void
+MPIVariableOrder<dim>::run_disk()
+{
+  make_grid();
+  setup_system();
+  compute_rhs();
+  assemble_system();
+  assemble_complement();
+  solve();
+  output_results();
 }
 
 

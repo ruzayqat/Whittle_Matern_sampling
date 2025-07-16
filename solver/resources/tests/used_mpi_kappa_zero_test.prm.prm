@@ -8,8 +8,8 @@ subsection CG Solver Settings
   set Relevant tolerance = 0.0001
 end
 subsection Coefficient Function
-  set Function constants  = s = 0.3, dim = 2
-  set Function expression = 1
+  set Function constants  = s = 0.7, dim = 2
+  set Function expression = s * pow(2., 2 * s - 1) * 0.90863873285329 / (pi * 2.991568987687591)
   set Variable names      = x,y,t
 end
 subsection Constant Order Parameters
@@ -17,7 +17,7 @@ subsection Constant Order Parameters
   set Sinc quadrature spacing = 0.5
 end
 subsection Constants
-  set kappa = 5
+  set kappa = 1e-10
   set tau   = 1
 end
 subsection Diffusion Function
@@ -31,8 +31,8 @@ subsection Fast Multiple Method Settings
   set Number of bodies per each leaf = 64
 end
 subsection Fractional Order Range Settings
-  set Max order = 0.75
-  set Min order = 0.75
+  set Max order = 0.7
+  set Min order = 0.7
 end
 subsection Fractional Power Derivative Function
   set Function constants  = 
@@ -41,7 +41,7 @@ subsection Fractional Power Derivative Function
 end
 subsection Fractional Power Function
   set Function constants  = 
-  set Function expression = 0.75
+  set Function expression = 0.7
   set Variable names      = x,y,t
 end
 subsection HMatrix Settings
@@ -75,8 +75,8 @@ subsection Right Hand Side Function
 end
 subsection Triangulation settings
   set Boundary mapping degree      = 1
-  set Domain size                  = 2.0
-  set Domain type                  = geometric_disk
+  set Domain size                  = 1.0
+  set Domain type                  = disk
   set Nonlocal boundary condition  = false
-  set Number of global refinements = 4
+  set Number of global refinements = 2
 end
