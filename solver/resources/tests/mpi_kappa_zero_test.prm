@@ -11,7 +11,7 @@ subsection CG Solver Settings
 end
 
 subsection Constants
-  set kappa = 1e-10
+  set kappa = 0.015625
   set tau   = 1
 end
 
@@ -67,7 +67,7 @@ end
 
 subsection Triangulation settings
   set Boundary mapping degree      = 1
-  set Number of global refinements = 2
+  set Number of global refinements = 5
   set Domain type                  = disk
   set Nonlocal boundary condition  = false
   set Domain size                  = 1.0

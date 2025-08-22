@@ -72,13 +72,12 @@ MPIVariableOrder<dim>::MPIVariableOrder(
   , mapping(FE_SimplexP<dim>(1))
   , serial_dof_handler(serial_triangulation)
   , hmatrix(0)
-  , random_generator(mpi_communicator)
-  , timer(mpi_communicator,
-          pcout,
-          TimerOutput::summary,
-          TimerOutput::cpu_and_wall_times)
+// , timer(mpi_communicator,
+//         pcout,
+//         TimerOutput::summary,
+//         TimerOutput::cpu_and_wall_times)
 {
-  timer.disable_output();
+  // timer.disable_output();
 }
 
 template <int dim>
@@ -86,7 +85,7 @@ void
 MPIVariableOrder<dim>::make_grid()
 {
   pcout << "   make grid ...\n";
-  timer.enter_subsection("Make grid");
+  // timer.enter_subsection("Make grid");
 
   GridTools::serial_grid_generator<dim>(serial_triangulation, prm);
   H2OpusWrappers::serial_grid_partitioner<dim>(serial_triangulation,
@@ -147,7 +146,7 @@ MPIVariableOrder<dim>::make_grid()
   // std::cout << "TEST2" << std::endl;
   // data_out.write_vtu_with_pvtu_record("./", "mpi_grid", 0, mpi_communicator);
 
-  timer.leave_subsection();
+  // timer.leave_subsection();
 }
 
 template <int dim>
@@ -155,7 +154,7 @@ void
 MPIVariableOrder<dim>::setup_system()
 {
   pcout << "   setup system ...\n";
-  timer.enter_subsection("Setup systems");
+  // timer.enter_subsection("Setup systems");
   dof_handler.distribute_dofs(fe);
   pcout << "Mesh size                   : "
         << GridTools::maximal_cell_diameter(triangulation, mapping)
@@ -340,7 +339,7 @@ MPIVariableOrder<dim>::setup_system()
   //     vertex_to_dof_map[ind] = i;
   //   }
   MPI_Barrier(mpi_communicator);
-  timer.leave_subsection();
+  // timer.leave_subsection();
 }
 
 
@@ -429,7 +428,7 @@ void
 MPIVariableOrder<dim>::assemble_system()
 {
   pcout << "   assemble far-field mass matrix ..\n";
-  timer.enter_subsection("Assemble far-field mass matrix");
+  // timer.enter_subsection("Assemble far-field mass matrix");
   // Compute the weighted mass matrix
   std::vector<double> quad_values(triangulation.n_locally_owned_active_cells() *
                                   quadrature_formula.size());
@@ -497,10 +496,10 @@ MPIVariableOrder<dim>::assemble_system()
           }
       }
   far_field_matrix.compress(VectorOperation::add);
-  timer.leave_subsection();
+  // timer.leave_subsection();
 
   pcout << "   assemble near-field matrix ...\n";
-  timer.enter_subsection("Assemble near-field sparse matrix.");
+  // timer.enter_subsection("Assemble near-field sparse matrix.");
   // Assemble the near field matrix
   near_field_matrix = 0;
 
@@ -636,12 +635,12 @@ MPIVariableOrder<dim>::assemble_system()
   pcout << "NEAR FIELD NORM: " << near_field_matrix.frobenius_norm()
         << std::endl;
   // MPI_Barrier(mpi_communicator);
-  timer.leave_subsection();
+  // timer.leave_subsection();
 
 
   // Now we assemble the far-field coupling matrix.
   pcout << "   assemble far-field coupling hmatrix ...\n";
-  timer.enter_subsection("Assemble far-field coupling Hmatrix.");
+  // timer.enter_subsection("Assemble far-field coupling Hmatrix.");
 
   double       run_time      = 0;
   unsigned int n_active_dofs = serial_triangulation.n_vertices();
@@ -761,7 +760,7 @@ MPIVariableOrder<dim>::assemble_system()
   //                                                            20,
   //                                                            handle);
   // pcout << "COMPRESSED HMATRIX NORM: " << c_hmatrix_norm << std::endl;
-  timer.leave_subsection();
+  // timer.leave_subsection();
 }
 
 
@@ -1301,23 +1300,23 @@ template <int dim>
 void
 MPIVariableOrder<dim>::solve()
 {
-  timer.enter_subsection("Solve discrete system");
+  // timer.enter_subsection("Solve discrete system");
 
   SolverControl solver_control(prm->solver_parameters.maxiter,
                                prm->solver_parameters.abstol);
-  auto          print_condition_number = [&](double condition_number) {
-    pcout << "  Estimated conditioner number : " << condition_number
-          << std::endl;
-  };
+  // auto          print_condition_number = [&](double condition_number) {
+  //   pcout << "  Estimated conditioner number : " << condition_number
+  //         << std::endl;
+  // };
   SolverCG<TrilinosWrappers::MPI::Vector> solver(solver_control);
 
-  solver.connect_condition_number_slot(print_condition_number);
-  solver.connect([&](const unsigned int iteration,
-                     const double       check_value,
-                     const TrilinosWrappers::MPI::Vector &) {
-    pcout << "CG iterate " << iteration << ": " << check_value << std::endl;
-    return SolverControl::success;
-  });
+  // solver.connect_condition_number_slot(print_condition_number);
+  // solver.connect([&](const unsigned int iteration,
+  //                    const double       check_value,
+  //                    const TrilinosWrappers::MPI::Vector &) {
+  //   pcout << "CG iterate " << iteration << ": " << check_value << std::endl;
+  //   return SolverControl::success;
+  // });
 
   if (prm->solver_parameters.precondition_type == "identity" ||
       prm->solver_parameters.precondition_type == "all")
@@ -1369,11 +1368,11 @@ MPIVariableOrder<dim>::solve()
       solver.solve(*this, solution, rhs, jacobi);
     }
 
-  pcout << "SOLVE: " << solver_control.last_step()
-        << " CG iterations needed to obtain convergence." << std::endl;
-  pcout << "Solution l2 norm: " << solution.l2_norm() << std::endl;
+  // pcout << "SOLVE: " << solver_control.last_step()
+  //       << " CG iterations needed to obtain convergence." << std::endl;
+  // pcout << "Solution l2 norm: " << solution.l2_norm() << std::endl;
   far_field_constraints.distribute(solution);
-  timer.leave_subsection();
+  // timer.leave_subsection();
 }
 
 template <int dim>
@@ -1462,80 +1461,6 @@ MPIVariableOrder<dim>::run()
   assemble_system();
   solve();
   output_results();
-}
-
-template <int dim>
-void
-MPIVariableOrder<dim>::run_random_problem()
-{
-  make_grid();
-  setup_system();
-  assemble_system();
-  if (prm->triangulation_parameters.domain_type == "disk")
-    assemble_complement();
-
-  TrilinosWrappers::SparseMatrix mass_matrix;
-  mass_matrix.reinit(far_field_matrix);
-  FEValues<dim> fe_values(mapping,
-                          fe,
-                          quadrature_formula,
-                          update_values | update_JxW_values);
-  unsigned int  n_dofs_per_cell = fe.dofs_per_cell;
-  mass_matrix                   = 0;
-  FullMatrix<double> local_mass(n_dofs_per_cell, n_dofs_per_cell);
-  for (auto &cell : dof_handler.active_cell_iterators())
-    if (cell->is_locally_owned() && cell->material_id() != 1)
-      {
-        fe_values.reinit(cell);
-        local_mass = 0;
-
-        for (unsigned int q = 0; q < quadrature_formula.size(); ++q)
-          {
-            const double JxW = fe_values.JxW(q);
-            for (unsigned int i = 0; i < n_dofs_per_cell; ++i)
-              {
-                const double u = fe_values.shape_value(i, q);
-                for (unsigned int j = 0; j < n_dofs_per_cell; ++j)
-                  {
-                    const double v = fe_values.shape_value(j, q);
-                    local_mass(i, j) += u * v * JxW;
-                  }
-              }
-
-            std::vector<types::global_dof_index> dof_indices(n_dofs_per_cell);
-            cell->get_dof_indices(dof_indices);
-            for (unsigned int i = 0; i < n_dofs_per_cell; ++i)
-              if (!far_field_constraints.is_constrained(dof_indices[i]))
-                for (unsigned int j = 0; j < n_dofs_per_cell; ++j)
-                  if (!far_field_constraints.is_constrained(dof_indices[j]))
-                    {
-                      mass_matrix.add(dof_indices[i],
-                                      dof_indices[j],
-                                      local_mass(i, j));
-                    }
-          }
-      }
-  mass_matrix.compress(VectorOperation::add);
-
-  double       mean_square_approx = 0;
-  unsigned int n_sampling         = 1000;
-
-
-  for (unsigned int kk = 0; kk < n_sampling; ++kk)
-    {
-      solution = 0;
-      random_generator.get_distributed_random_rhs(dof_handler,
-                                                  far_field_constraints,
-                                                  rhs);
-      solve();
-      mean_square_approx +=
-        mass_matrix.matrix_scalar_product(solution, solution);
-    }
-  mean_square_approx /= n_sampling;
-
-  pcout << "   Approximation: " << mean_square_approx << std::endl;
-
-  // output_results();
 }
 
 
@@ -1821,10 +1746,10 @@ VOMultigridSolver<dim>::VOMultigridSolver(
   , max_level(max_level)
   , mpi_communicator(MPI_COMM_WORLD)
   , pcout(std::cout, (Utilities::MPI::this_mpi_process(mpi_communicator) == 0))
-  , timer(mpi_communicator,
-          pcout,
-          TimerOutput::summary,
-          TimerOutput::cpu_and_wall_times)
+  // , timer(mpi_communicator,
+  //         pcout,
+  //         TimerOutput::summary,
+  //         TimerOutput::cpu_and_wall_times)
   , prm(prm)
 {}
 
@@ -1832,7 +1757,7 @@ template <int dim>
 void
 VOMultigridSolver<dim>::initialize()
 {
-  timer.enter_subsection("MG initialize discrete operators");
+  // timer.enter_subsection("MG initialize discrete operators");
   for (auto l = max_level; l >= min_level; --l)
     {
       pcout << "Constructing the discrete operator at level " << l << std::endl;
@@ -1850,14 +1775,14 @@ VOMultigridSolver<dim>::initialize()
       operators[l].make_grid();
       operators[l].setup_system();
       operators[l].assemble_system();
-      operators[l].get_timer().print_summary();
+      // operators[l].get_timer().print_summary();
       pcout << "----------------------------------------------" << std::endl;
     }
-  timer.leave_subsection();
+  // timer.leave_subsection();
 
-  timer.enter_subsection("MG build transfers");
+  // timer.enter_subsection("MG build transfers");
   transfers.build(operators);
-  timer.leave_subsection();
+  // timer.leave_subsection();
 
   operators[max_level].compute_rhs();
 
@@ -1966,9 +1891,9 @@ VOMultigridSolver<dim>::solve()
   });
 
 
-  timer.enter_subsection("MG solve");
+  // timer.enter_subsection("MG solve");
   solver.solve(op, solution, rhs, preconditioner);
-  timer.leave_subsection();
+  // timer.leave_subsection();
 
   pcout << "SOLVE: " << solver_control.last_step()
         << " PCG iterations needed to obtain convergence." << std::endl;

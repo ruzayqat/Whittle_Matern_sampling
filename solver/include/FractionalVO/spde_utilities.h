@@ -92,7 +92,7 @@ namespace dealii
     private:
       const MPI_Comm                   mpi_communicator;
       unsigned int                     base_seed;
-      std::mt19937_64                  generator;
+      std::default_random_engine       generator;
       std::normal_distribution<double> distribution;
       dealii::FullMatrix<double>       reference_cholesky;
     };

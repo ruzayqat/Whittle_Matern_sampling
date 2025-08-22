@@ -20,7 +20,9 @@ set(_source_tests
 set(_mpi_main mpi_gtest_main.cc)
 set(_mpi_tests
 	mpi_random_vector_test.cc
-	mpi_convergence_test.cc)
+	mpi_convergence_test.cc
+	mpi_random_test.cc
+)
 set(_mpi_source_tests
 	${_mpi_main}
 	${_mpi_tests})

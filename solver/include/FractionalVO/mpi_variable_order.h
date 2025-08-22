@@ -7,7 +7,7 @@
 #include <deal.II/base/quadrature_lib.h>
 #include <deal.II/base/smartpointer.h>
 #include <deal.II/base/subscriptor.h>
-#include <deal.II/base/timer.h>
+// #include <deal.II/base/timer.h>
 #include <deal.II/base/utilities.h>
 
 #include <deal.II/distributed/fully_distributed_tria.h>
@@ -34,7 +34,6 @@
 
 #include "FractionalVO/local_assembler.h"
 #include "FractionalVO/parameter.h"
-#include "FractionalVO/spde_utilities.h"
 
 template <int dim>
 class MPIVariableOrder : public dealii::Subscriptor
@@ -63,14 +62,11 @@ public:
     assemble_system();
   }
 
-  void
-  run_random_problem();
-
-  dealii::TimerOutput &
-  get_timer()
-  {
-    return timer;
-  }
+  // dealii::TimerOutput &
+  // get_timer()
+  // {
+  //   return timer;
+  // }
 
   dealii::TrilinosWrappers::MPI::Vector &
   get_rhs()
@@ -257,9 +253,7 @@ protected:
   std::vector<unsigned int> serial_parallel_cell_index_map;
   std::vector<unsigned int> serial_cell_subdomain_ids;
 
-  dealii::spde::DistributedRandomVectorGenerator<dim> random_generator;
-
-  dealii::TimerOutput timer;
+  // dealii::TimerOutput timer;
 
 protected:
   void
@@ -464,7 +458,7 @@ protected:
 
   const MPI_Comm             mpi_communicator;
   dealii::ConditionalOStream pcout;
-  dealii::TimerOutput        timer;
+  // dealii::TimerOutput        timer;
 
   std::shared_ptr<TestParameters<dim>> prm;
 };

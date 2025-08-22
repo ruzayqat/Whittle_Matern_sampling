@@ -1,0 +1,297 @@
+#include <deal.II/grid/grid_in.h>
+#include <deal.II/grid/grid_out.h>
+
+#include <deal.II/numerics/data_out.h>
+
+#include <gsl/gsl_sf_bessel.h>
+#include <gsl/gsl_sf_gamma.h>
+#include <gtest/gtest.h>
+
+#include "FractionalVO/gmsh_ellipse.h"
+#include "FractionalVO/mpi_variable_order.h"
+#include "FractionalVO/parameter.h"
+#include "FractionalVO/spde_utilities.h"
+
+using namespace dealii;
+
+TEST(RandomTest, RunRandomProblem)
+{
+  const unsigned int dim = 2;
+  auto               prm = std::make_shared<TestParameters<dim>>();
+
+  prm->initialize(RESOURCE_DIR "/tests/mpi_random_tests.prm",
+                  RESOURCE_DIR "/tests/used_mpi_random_tests.prm");
+
+  MPIVariableOrder<dim> problem(prm);
+
+
+  const auto        &mpi_communicator = problem.get_mpi_communicator();
+  const unsigned int rank = Utilities::MPI::this_mpi_process(mpi_communicator);
+
+  if (rank == 0)
+    std::cout << "Constructing the discrete operator ... \n";
+
+  problem.make_grid();
+  problem.setup_system();
+  problem.assemble_system();
+  if (prm->triangulation_parameters.domain_type == "disk")
+    problem.assemble_complement();
+
+  const auto &dof_handler           = problem.get_dof_handler();
+  const auto &fe                    = problem.get_fe();
+  const auto &mapping               = problem.get_fe_mapping();
+  const auto &far_field_constraints = problem.get_constraints();
+
+  if (rank == 0)
+    std::cout << "Performing MC simulation ... \n";
+
+  unsigned int n_sampling = 1000;
+
+  dealii::spde::DistributedRandomVectorGenerator<dim> random_generator(
+    mpi_communicator, 0.0, 1.0);
+
+  auto &rhs      = problem.get_rhs();
+  auto &solution = problem.get_solution();
+
+  TrilinosWrappers::MPI::Vector mean_solution(problem.get_locally_owned_dofs(),
+                                              mpi_communicator);
+  mean_solution = 0;
+
+  std::vector<TrilinosWrappers::MPI::Vector> sampling_vector(
+    n_sampling,
+    TrilinosWrappers::MPI::Vector(problem.get_locally_owned_dofs(),
+                                  mpi_communicator));
+
+  int next_milestone = 0; // Next milestone percentage (0, 10, 20,...)
+
+  for (unsigned int kk = 0; kk < n_sampling; ++kk)
+    {
+      // Simulate work (replace with your actual workload)
+      std::this_thread::sleep_for(std::chrono::milliseconds(30));
+
+      // Calculate progress after current iteration (0-100)
+      int current_percent = (100 * (kk + 1)) / n_sampling;
+
+      // Print when reaching next milestone
+      if (current_percent >= next_milestone)
+        {
+          std::cout << "\rProgress: " << next_milestone << "%" << std::flush;
+          next_milestone += 5; // Update to next 10% milestone
+        }
+
+      solution = 0;
+      rhs      = 0;
+      random_generator.get_distributed_random_rhs(dof_handler,
+                                                  far_field_constraints,
+                                                  rhs);
+      problem.solve();
+
+      mean_solution.add(1.0 / n_sampling, solution);
+
+      sampling_vector[kk] = solution;
+    }
+  mean_solution.compress(VectorOperation::add);
+
+  solution = mean_solution;
+  problem.output_results();
+
+  // center the samples
+  for (unsigned int kk = 0; kk < n_sampling; ++kk)
+    {
+      sampling_vector[kk] -= mean_solution;
+    }
+
+  if (rank == 0)
+    std::cout << "Building dof map ... \n";
+
+  // compute max error for the covariance function
+  // get serial solution map
+  TrilinosWrappers::MPI::Vector distributed_dof_to_dof_map(
+    problem.get_locally_owned_dofs(), mpi_communicator);
+
+  const auto &serial_dof_handler = problem.get_serial_dof_handler();
+
+  MPI_Barrier(mpi_communicator);
+
+  for (auto cell : dof_handler.active_cell_iterators())
+    if (cell->is_locally_owned())
+      {
+        std::vector<types::global_dof_index> dof_indices(fe.dofs_per_cell);
+        cell->get_dof_indices(dof_indices);
+        for (auto cell_serial : serial_dof_handler.active_cell_iterators())
+          if (cell_serial->subdomain_id() == rank &&
+              cell_serial->center().distance(cell->center()) < 1e-8)
+            {
+              std::vector<types::global_dof_index> serial_dof_indices(
+                fe.dofs_per_cell);
+              cell_serial->get_dof_indices(serial_dof_indices);
+
+              for (const auto i : cell->vertex_indices())
+                for (const auto j : cell_serial->vertex_indices())
+                  if (cell->vertex(i).distance(cell_serial->vertex(j)) < 1e-8)
+                    {
+                      distributed_dof_to_dof_map[dof_indices[i]] =
+                        (double)serial_dof_indices[j];
+                    }
+              break;
+            }
+      }
+  distributed_dof_to_dof_map.compress(VectorOperation::insert);
+  Vector<double> distributed_map(distributed_dof_to_dof_map);
+
+  if (rank == 0)
+    std::cout << "Transfering data ... \n";
+
+  // transfer all the distributed data to serial data
+  Vector<double>              serial_mean_solution;
+  std::vector<Vector<double>> serial_sampling_vector(n_sampling);
+
+  Vector<double> temp_solution(mean_solution);
+  if (rank == 0)
+    {
+      serial_mean_solution.reinit(serial_dof_handler.n_dofs());
+      for (unsigned int i = 0; i < serial_mean_solution.size(); ++i)
+        serial_mean_solution[(unsigned int)distributed_map[i]] =
+          temp_solution[i];
+    }
+  temp_solution.reinit(0);
+
+  for (unsigned int kk = 0; kk < n_sampling; ++kk)
+    {
+      Vector<double> temp_solution(sampling_vector[kk]);
+      if (rank == 0)
+        {
+          serial_sampling_vector[kk].reinit(serial_dof_handler.n_dofs());
+          for (unsigned int i = 0; i < serial_sampling_vector[kk].size(); ++i)
+            serial_sampling_vector[kk][(unsigned int)distributed_map[i]] =
+              temp_solution[i];
+        }
+      temp_solution.reinit(0);
+    }
+
+  if (rank == 0)
+    std::cout << "Computing the max error of the covariance function ... \n";
+  if (rank == 0)
+    {
+      // the martern covariance function
+      const double kappa = prm->constants.kappa;
+      const double s     = prm->fractional_power.value(Point<dim>());
+      const double nu    = 2.0 * (s - dim / 4.0);
+      const double sigma_square =
+        gsl_sf_gamma(nu) /
+        (gsl_sf_gamma(nu + dim / 2.0) * pow(4 * numbers::PI, dim / 2.) *
+         pow(kappa, 2 * nu));
+      std::function<double(const Point<dim> &, const Point<dim> &)>
+        matern_covariance = [&nu, &kappa, &sigma_square](const Point<dim> &x,
+                                                         const Point<dim> &y) {
+          Tensor<1, dim> diff = x - y;
+          const double   r    = diff.norm();
+          if (r < 1e-10)
+            return sigma_square;
+          else
+            return sigma_square / (pow(2, nu - 1) * gsl_sf_gamma(nu)) *
+                   pow(kappa * r, nu) * gsl_sf_bessel_Knu(nu, kappa * r);
+        };
+
+      // compute the max error for the covariance function
+
+      std::vector<types::global_dof_index> active_dof_index;
+      active_dof_index.resize(serial_dof_handler.n_dofs());
+      std::fill(active_dof_index.begin(), active_dof_index.end(), 0);
+      std::vector<types::global_dof_index> local_indices(fe.dofs_per_cell);
+      for (const auto &cell : serial_dof_handler.active_cell_iterators())
+        {
+          cell->get_dof_indices(local_indices);
+          if (cell->material_id() == 1)
+            {
+              for (unsigned int i = 0; i < fe.dofs_per_cell; ++i)
+                active_dof_index[local_indices[i]] =
+                  numbers::invalid_unsigned_int;
+            }
+          if (cell->at_boundary())
+            {
+              for (unsigned int f = 0; f < dim + 1; ++f)
+                {
+                  if (cell->face(f)->at_boundary())
+                    {
+                      std::vector<types::global_dof_index> face_local_indices(
+                        fe.dofs_per_face);
+                      cell->face(f)->get_dof_indices(face_local_indices);
+                      for (unsigned int i = 0; i < fe.dofs_per_face; ++i)
+                        {
+                          active_dof_index[face_local_indices[i]] =
+                            numbers::invalid_unsigned_int;
+                        }
+                    }
+                }
+            }
+        }
+
+      double                    max_error = 0;
+      std::vector<unsigned int> dof_to_vertex_map(
+        serial_dof_handler.n_dofs(), numbers::invalid_unsigned_int);
+      for (const auto &cell : serial_dof_handler.active_cell_iterators())
+        {
+          std::vector<types::global_dof_index> dof_indices(fe.dofs_per_cell);
+          cell->get_dof_indices(dof_indices);
+          for (unsigned int i = 0; i < fe.dofs_per_cell; ++i)
+            dof_to_vertex_map[dof_indices[i]] = cell->vertex_index(i);
+        }
+      const auto &vertices =
+        serial_dof_handler.get_triangulation().get_vertices();
+
+      for (unsigned int i = 0; i < serial_mean_solution.size(); ++i)
+        if (active_dof_index[i] != numbers::invalid_unsigned_int)
+          {
+            const unsigned int vertex_index_i = dof_to_vertex_map[i];
+            const Point<dim>   vertex_i       = vertices[vertex_index_i];
+            for (unsigned int j = 0; j < serial_mean_solution.size(); ++j)
+              if (active_dof_index[j] != numbers::invalid_unsigned_int)
+                {
+                  const unsigned int vertex_index_j = dof_to_vertex_map[j];
+                  const Point<dim>   vertex_j       = vertices[vertex_index_j];
+
+                  double discrete_covariance = 0;
+                  for (unsigned int kk = 0; kk < n_sampling; ++kk)
+                    {
+                      discrete_covariance += serial_sampling_vector[kk][i] *
+                                             serial_sampling_vector[kk][j];
+                    }
+                  discrete_covariance /= n_sampling - 1;
+
+                  const double error =
+                    std::abs(discrete_covariance -
+                             matern_covariance(vertex_i, vertex_j));
+                  // if (discrete_covariance < 0)
+                  //   std::cout
+                  //     << "i: " << i << ", j: " << j
+                  //     << ", distance: " << vertex_i.distance(vertex_j)
+                  //     << ", discrete_covariance: " << discrete_covariance
+                  //     << ", covariance: "
+                  //     << matern_covariance(vertex_i, vertex_j)
+                  //     << ", error: " << error << std::endl;
+
+                  double distance = vertex_i.distance(vertex_j);
+
+                  if (distance < 1e-10 && vertex_i.norm() < 0.25)
+                    std::cout
+                      << "i: " << i << ", radius: " << vertex_i.norm()
+                      << ", distance: " << distance
+                      << ", discrete_covariance: " << discrete_covariance
+                      << ", covariance: "
+                      << matern_covariance(vertex_i, vertex_j)
+                      << ", error: " << error << ", ratio: "
+                      << discrete_covariance /
+                           matern_covariance(vertex_i, vertex_j)
+                      << std::endl;
+
+                  if (error > max_error && distance < 1e-10)
+                    {
+                      max_error = error;
+                    }
+                }
+          }
+      std::cout << "Max error for the covariance function: " << max_error
+                << std::endl;
+    }
+}

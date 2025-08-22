@@ -17,7 +17,7 @@ subsection Constant Order Parameters
   set Sinc quadrature spacing = 0.5
 end
 subsection Constants
-  set kappa = 1e-10
+  set kappa = 0.015625
   set tau   = 1
 end
 subsection Diffusion Function
@@ -78,5 +78,5 @@ subsection Triangulation settings
   set Domain size                  = 1.0
   set Domain type                  = disk
   set Nonlocal boundary condition  = false
-  set Number of global refinements = 2
+  set Number of global refinements = 5
 end
