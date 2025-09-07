@@ -75,10 +75,10 @@ end
 
 subsection Triangulation settings
   set Boundary mapping degree      = 1
-  set Number of global refinements = 1
+  set Number of global refinements = 2
   set Domain type                  = disk
   set Nonlocal boundary condition  = false
-  set Domain size                  = 10.0
+  set Domain size                  = 1
 end
 
 
@@ -91,7 +91,7 @@ end
 
 subsection Fast Multiple Method Settings
   set N interpolation points = 10
-  set Number of bodies per each leaf = 32
+  set Number of bodies per each leaf = 64
   set Admissiblility parameter = 1.
 end
 

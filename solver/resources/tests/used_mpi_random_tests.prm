@@ -28,7 +28,7 @@ end
 subsection Fast Multiple Method Settings
   set Admissiblility parameter       = 1.
   set N interpolation points         = 10
-  set Number of bodies per each leaf = 32
+  set Number of bodies per each leaf = 64
 end
 subsection Fractional Order Range Settings
   set Max order = 0.75
@@ -75,8 +75,8 @@ subsection Right Hand Side Function
 end
 subsection Triangulation settings
   set Boundary mapping degree      = 1
-  set Domain size                  = 10.0
+  set Domain size                  = 1
   set Domain type                  = disk
   set Nonlocal boundary condition  = false
-  set Number of global refinements = 1
+  set Number of global refinements = 2
 end

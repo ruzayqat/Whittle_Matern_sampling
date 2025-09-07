@@ -7,6 +7,7 @@
 #include <deal.II/distributed/grid_refinement.h>
 
 #include <deal.II/dofs/dof_accessor.h>
+#include <deal.II/dofs/dof_renumbering.h>
 #include <deal.II/dofs/dof_tools.h>
 
 #include <deal.II/fe/fe_values.h>
@@ -72,12 +73,12 @@ MPIVariableOrder<dim>::MPIVariableOrder(
   , mapping(FE_SimplexP<dim>(1))
   , serial_dof_handler(serial_triangulation)
   , hmatrix(0)
-// , timer(mpi_communicator,
-//         pcout,
-//         TimerOutput::summary,
-//         TimerOutput::cpu_and_wall_times)
+  , timer(mpi_communicator,
+          pcout,
+          TimerOutput::summary,
+          TimerOutput::cpu_and_wall_times)
 {
-  // timer.disable_output();
+  timer.disable_output();
 }
 
 template <int dim>
@@ -85,7 +86,7 @@ void
 MPIVariableOrder<dim>::make_grid()
 {
   pcout << "   make grid ...\n";
-  // timer.enter_subsection("Make grid");
+  timer.enter_subsection("Make grid");
 
   GridTools::serial_grid_generator<dim>(serial_triangulation, prm);
   H2OpusWrappers::serial_grid_partitioner<dim>(serial_triangulation,
@@ -133,20 +134,18 @@ MPIVariableOrder<dim>::make_grid()
     }
   triangulation.create_triangulation(construction_data);
 
-  // DataOut<dim> data_out;
-  // data_out.attach_triangulation(triangulation);
-  // Vector<float> subdomain(triangulation.n_active_cells());
-  // for (unsigned int i = 0; i < subdomain.size(); ++i)
-  //   subdomain(i) = triangulation.locally_owned_subdomain();
-  // data_out.add_data_vector(subdomain, "subdomain");
+  DataOut<dim> data_out;
+  data_out.attach_triangulation(triangulation);
+  Vector<float> subdomain(triangulation.n_active_cells());
+  for (unsigned int i = 0; i < subdomain.size(); ++i)
+    subdomain(i) = triangulation.locally_owned_subdomain();
+  data_out.add_data_vector(subdomain, "subdomain");
 
-  // std::cout << "TEST" << std::endl;
 
-  // data_out.build_patches(mapping);
-  // std::cout << "TEST2" << std::endl;
-  // data_out.write_vtu_with_pvtu_record("./", "mpi_grid", 0, mpi_communicator);
+  data_out.build_patches(mapping);
+  data_out.write_vtu_with_pvtu_record("./", "mpi_grid", 0, mpi_communicator);
 
-  // timer.leave_subsection();
+  timer.leave_subsection();
 }
 
 template <int dim>
@@ -154,7 +153,7 @@ void
 MPIVariableOrder<dim>::setup_system()
 {
   pcout << "   setup system ...\n";
-  // timer.enter_subsection("Setup systems");
+  timer.enter_subsection("Setup systems");
   dof_handler.distribute_dofs(fe);
   pcout << "Mesh size                   : "
         << GridTools::maximal_cell_diameter(triangulation, mapping)
@@ -339,7 +338,7 @@ MPIVariableOrder<dim>::setup_system()
   //     vertex_to_dof_map[ind] = i;
   //   }
   MPI_Barrier(mpi_communicator);
-  // timer.leave_subsection();
+  timer.leave_subsection();
 }
 
 
@@ -428,7 +427,7 @@ void
 MPIVariableOrder<dim>::assemble_system()
 {
   pcout << "   assemble far-field mass matrix ..\n";
-  // timer.enter_subsection("Assemble far-field mass matrix");
+  timer.enter_subsection("Assemble far-field mass matrix");
   // Compute the weighted mass matrix
   std::vector<double> quad_values(triangulation.n_locally_owned_active_cells() *
                                   quadrature_formula.size());
@@ -496,10 +495,10 @@ MPIVariableOrder<dim>::assemble_system()
           }
       }
   far_field_matrix.compress(VectorOperation::add);
-  // timer.leave_subsection();
+  timer.leave_subsection();
 
   pcout << "   assemble near-field matrix ...\n";
-  // timer.enter_subsection("Assemble near-field sparse matrix.");
+  timer.enter_subsection("Assemble near-field sparse matrix.");
   // Assemble the near field matrix
   near_field_matrix = 0;
 
@@ -635,12 +634,12 @@ MPIVariableOrder<dim>::assemble_system()
   pcout << "NEAR FIELD NORM: " << near_field_matrix.frobenius_norm()
         << std::endl;
   // MPI_Barrier(mpi_communicator);
-  // timer.leave_subsection();
+  timer.leave_subsection();
 
 
   // Now we assemble the far-field coupling matrix.
   pcout << "   assemble far-field coupling hmatrix ...\n";
-  // timer.enter_subsection("Assemble far-field coupling Hmatrix.");
+  timer.enter_subsection("Assemble far-field coupling Hmatrix.");
 
   double       run_time      = 0;
   unsigned int n_active_dofs = serial_triangulation.n_vertices();
@@ -760,7 +759,7 @@ MPIVariableOrder<dim>::assemble_system()
   //                                                            20,
   //                                                            handle);
   // pcout << "COMPRESSED HMATRIX NORM: " << c_hmatrix_norm << std::endl;
-  // timer.leave_subsection();
+  timer.leave_subsection();
 }
 
 
@@ -1300,7 +1299,7 @@ template <int dim>
 void
 MPIVariableOrder<dim>::solve()
 {
-  // timer.enter_subsection("Solve discrete system");
+  timer.enter_subsection("Solve discrete system");
 
   SolverControl solver_control(prm->solver_parameters.maxiter,
                                prm->solver_parameters.abstol);
@@ -1372,7 +1371,7 @@ MPIVariableOrder<dim>::solve()
   //       << " CG iterations needed to obtain convergence." << std::endl;
   // pcout << "Solution l2 norm: " << solution.l2_norm() << std::endl;
   far_field_constraints.distribute(solution);
-  // timer.leave_subsection();
+  timer.leave_subsection();
 }
 
 template <int dim>
@@ -1746,10 +1745,10 @@ VOMultigridSolver<dim>::VOMultigridSolver(
   , max_level(max_level)
   , mpi_communicator(MPI_COMM_WORLD)
   , pcout(std::cout, (Utilities::MPI::this_mpi_process(mpi_communicator) == 0))
-  // , timer(mpi_communicator,
-  //         pcout,
-  //         TimerOutput::summary,
-  //         TimerOutput::cpu_and_wall_times)
+  , timer(mpi_communicator,
+          pcout,
+          TimerOutput::summary,
+          TimerOutput::cpu_and_wall_times)
   , prm(prm)
 {}
 
@@ -1757,7 +1756,7 @@ template <int dim>
 void
 VOMultigridSolver<dim>::initialize()
 {
-  // timer.enter_subsection("MG initialize discrete operators");
+  timer.enter_subsection("MG initialize discrete operators");
   for (auto l = max_level; l >= min_level; --l)
     {
       pcout << "Constructing the discrete operator at level " << l << std::endl;
@@ -1775,14 +1774,14 @@ VOMultigridSolver<dim>::initialize()
       operators[l].make_grid();
       operators[l].setup_system();
       operators[l].assemble_system();
-      // operators[l].get_timer().print_summary();
+      operators[l].get_timer().print_summary();
       pcout << "----------------------------------------------" << std::endl;
     }
-  // timer.leave_subsection();
+  timer.leave_subsection();
 
-  // timer.enter_subsection("MG build transfers");
+  timer.enter_subsection("MG build transfers");
   transfers.build(operators);
-  // timer.leave_subsection();
+  timer.leave_subsection();
 
   operators[max_level].compute_rhs();
 
@@ -1891,9 +1890,9 @@ VOMultigridSolver<dim>::solve()
   });
 
 
-  // timer.enter_subsection("MG solve");
+  timer.enter_subsection("MG solve");
   solver.solve(op, solution, rhs, preconditioner);
-  // timer.leave_subsection();
+  timer.leave_subsection();
 
   pcout << "SOLVE: " << solver_control.last_step()
         << " PCG iterations needed to obtain convergence." << std::endl;
