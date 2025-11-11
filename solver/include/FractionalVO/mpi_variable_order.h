@@ -204,7 +204,7 @@ public:
   solve();
 
   void
-  output_results() const;
+  output_results(const std::string &filename = "solution") const;
 
   void
   compute_error(

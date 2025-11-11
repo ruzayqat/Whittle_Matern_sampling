@@ -163,8 +163,8 @@ MPIVariableOrder<dim>::setup_system()
   pcout << "Number of degrees of freedom: " << dof_handler.n_dofs()
         << std::endl;
 
-  locally_owned_dofs = dof_handler.locally_owned_dofs();
-  DoFTools::extract_locally_relevant_dofs(dof_handler, locally_relevant_dofs);
+  locally_owned_dofs    = dof_handler.locally_owned_dofs();
+  locally_relevant_dofs = DoFTools::extract_locally_relevant_dofs(dof_handler);
 
   vertex_to_cell_dof_map.resize(locally_relevant_dofs.n_elements());
   std::vector<types::global_dof_index> local_indices(fe.dofs_per_cell);
@@ -185,7 +185,7 @@ MPIVariableOrder<dim>::setup_system()
       }
 
   near_field_constraints.clear();
-  near_field_constraints.reinit(locally_relevant_dofs);
+  near_field_constraints.reinit(locally_owned_dofs, locally_relevant_dofs);
   DoFTools::make_hanging_node_constraints(dof_handler, near_field_constraints);
 
   near_field_constraints.close();
@@ -228,7 +228,7 @@ MPIVariableOrder<dim>::setup_system()
   //                         mpi_communicator);
 
   far_field_constraints.clear();
-  far_field_constraints.reinit(locally_relevant_dofs);
+  far_field_constraints.reinit(locally_owned_dofs, locally_relevant_dofs);
   DoFTools::make_hanging_node_constraints(dof_handler, far_field_constraints);
   VectorTools::interpolate_boundary_values(dof_handler,
                                            0,
@@ -287,6 +287,19 @@ MPIVariableOrder<dim>::setup_system()
   const unsigned int rank = Utilities::MPI::this_mpi_process(mpi_communicator);
   unsigned int       cell_count = 0;
   serial_dof_handler.distribute_dofs(fe);
+  unsigned int n_active_cells = serial_triangulation.n_active_cells();
+  std::vector<typename DoFHandler<dim>::active_cell_iterator> cell_order(
+    n_active_cells);
+  unsigned int order_cell_count         = 0;
+  unsigned int order_reverse_cell_count = n_active_cells - 1;
+  for (const auto &cell : serial_dof_handler.active_cell_iterators())
+    if (cell->center()[0] < 0)
+      cell_order[order_cell_count++] = cell;
+    else
+      cell_order[order_reverse_cell_count--] = cell;
+  DoFRenumbering::cell_wise(serial_dof_handler, cell_order);
+
+
   MPI_Barrier(mpi_communicator);
 
   for (auto cell : dof_handler.active_cell_iterators())
@@ -1159,7 +1172,7 @@ MPIVariableOrder<dim>::Tvmult(TrilinosWrappers::MPI::Vector       &dst,
 
 template <int dim>
 void
-MPIVariableOrder<dim>::output_results() const
+MPIVariableOrder<dim>::output_results(const std::string &filename) const
 {
   TrilinosWrappers::MPI::Vector locally_relevant_solution(locally_owned_dofs,
                                                           locally_relevant_dofs,
@@ -1169,7 +1182,7 @@ MPIVariableOrder<dim>::output_results() const
   DataOut<dim> data_out;
   data_out.attach_dof_handler(dof_handler);
   data_out.add_data_vector(locally_relevant_solution,
-                           "solution",
+                           filename,
                            DataOut<dim>::type_dof_data);
 
   Vector<float> subdomain(triangulation.n_active_cells());
@@ -1182,8 +1195,9 @@ MPIVariableOrder<dim>::output_results() const
   data_out.build_patches(mapping);
 
   data_out.write_vtu_with_pvtu_record(
-    "./", "solution", 0, mpi_communicator, 2, 8);
-  pcout << "Write distributed solution file: solution_00.pvtu" << std::endl;
+    "./", filename, 0, mpi_communicator, 2, 8);
+  pcout << "Write distributed solution file: " << filename << "_00.pvtu"
+        << std::endl;
 
   // get serial solution
   // TrilinosWrappers::MPI::Vector

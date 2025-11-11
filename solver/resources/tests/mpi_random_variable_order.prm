@@ -11,7 +11,7 @@ subsection CG Solver Settings
 end
 
 subsection Constants
-  set kappa = 20
+  set kappa = 1
   set tau   = 1
 end
 
@@ -50,13 +50,13 @@ end
 
 
 subsection Fractional Order Range Settings
-  set Max order = 0.75
-  set Min order = 0.75
+  set Max order = 0.8
+  set Min order = 0.6
 end
 
 subsection Fractional Power Function
   set Function constants  =
-  set Function expression = 0.75
+  set Function expression = (x<0)?0.6:0.8
   set Variable names      = x,y,t
 end
 
@@ -75,7 +75,7 @@ end
 
 subsection Triangulation settings
   set Boundary mapping degree      = 1
-  set Number of global refinements = 2
+  set Number of global refinements = 5
   set Domain type                  = cube
   set Nonlocal boundary condition  = false
   set Domain size                  = 1
@@ -85,12 +85,12 @@ end
 subsection HMatrix Settings
   set Leaf size = 64
   set Admissiblility parameter = 1.
-  set N interpolation points = 10
+  set N interpolation points = 9
 end
 
 
 subsection Fast Multiple Method Settings
-  set N interpolation points = 10
+  set N interpolation points = 9
   set Number of bodies per each leaf = 64
   set Admissiblility parameter = 1.
 end

@@ -67,7 +67,7 @@ end
 
 subsection Triangulation settings
   set Boundary mapping degree      = 1
-  set Number of global refinements = 5
+  set Number of global refinements = 3
   set Domain type                  = disk
   set Nonlocal boundary condition  = false
   set Domain size                  = 1.0
