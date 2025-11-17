@@ -48,7 +48,8 @@ subsection Coefficient Function
   set Variable names      = x,y,t
 end
 
-
+#########################################################
+# picese wise constant setting
 subsection Fractional Order Range Settings
   set Max order = 0.8
   set Min order = 0.6
@@ -59,7 +60,7 @@ subsection Fractional Power Function
   set Function expression = (x<0)?0.6:0.8
   set Variable names      = x,y,t
 end
-
+#########################################################
 
 subsection Right Hand Side Function
   set Function constants  =

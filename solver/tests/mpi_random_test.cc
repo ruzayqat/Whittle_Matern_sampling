@@ -6,6 +6,7 @@
 #include <deal.II/lac/sparsity_tools.h>
 
 #include <deal.II/numerics/data_out.h>
+#include <deal.II/numerics/vector_tools.h>
 
 #include <gsl/gsl_sf_bessel.h>
 #include <gsl/gsl_sf_gamma.h>
@@ -116,6 +117,208 @@ get_active_dof_index_map(std::vector<types::global_dof_index> active_dof_index)
   return active_dof_map;
 }
 
+TEST(RandomTest, CheckCovarianceConvergence)
+{
+  const unsigned int dim = 2;
+  auto               prm = std::make_shared<TestParameters<dim>>();
+
+  prm->initialize(RESOURCE_DIR "/tests/mpi_covariance_test.prm",
+                  RESOURCE_DIR "/tests/used_mpi_covariance_test.prm");
+
+  MPIVariableOrder<dim> problem(prm);
+
+  if (Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0)
+    ProblemEllipse::get_gmsh_disk(prm);
+
+  // assemble the system
+  problem.make_grid();
+  problem.setup_system();
+  problem.assemble_system();
+  problem.assemble_complement();
+
+  // assemble the mass matrix
+
+  const auto &dof_handler           = problem.get_dof_handler();
+  const auto &fe                    = problem.get_fe();
+  const auto &mapping               = problem.get_fe_mapping();
+  const auto &far_field_constraints = problem.get_constraints();
+  const auto &locally_relevant_dofs = problem.get_locally_relevant_dofs();
+  const auto &locally_owned_dofs    = problem.get_locally_owned_dofs();
+  MPI_Comm    mpi_communicator      = dof_handler.get_communicator();
+
+  DynamicSparsityPattern ff_dsp(locally_relevant_dofs);
+
+  DoFTools::make_sparsity_pattern(dof_handler,
+                                  ff_dsp,
+                                  far_field_constraints,
+                                  false);
+  SparsityTools::distribute_sparsity_pattern(ff_dsp,
+                                             locally_owned_dofs,
+                                             mpi_communicator,
+                                             locally_relevant_dofs);
+  far_field_constraints.condense(ff_dsp);
+
+
+  QGauss<dim>        quad(fe.degree + 1);
+  FEValues<dim>      fe_v(mapping,
+                     fe,
+                     quad,
+                     update_values | update_quadrature_points |
+                       update_JxW_values);
+  FullMatrix<double> local_mass_matrix(fe.dofs_per_cell, fe.dofs_per_cell);
+  std::vector<types::global_dof_index> local_dof_indices(fe.dofs_per_cell);
+
+  TrilinosWrappers::SparseMatrix mass_matrix;
+  mass_matrix.reinit(locally_owned_dofs,
+                     locally_owned_dofs,
+                     ff_dsp,
+                     mpi_communicator);
+
+  for (const auto &cell : dof_handler.active_cell_iterators())
+    if (cell->is_locally_owned())
+      {
+        local_mass_matrix = 0;
+        cell->get_dof_indices(local_dof_indices);
+        fe_v.reinit(cell);
+
+
+        for (unsigned int q_index = 0; q_index < quad.size(); ++q_index)
+          {
+            // const double kappa = prm->constants.kappa;
+            // const double power =
+            //   prm->fractional_power.value(fe_v.quadrature_point(q_index));
+
+            for (unsigned int i = 0; i < fe.dofs_per_cell; ++i)
+              for (unsigned int j = 0; j < fe.dofs_per_cell; ++j)
+                local_mass_matrix(i, j) += fe_v.shape_value(i, q_index) *
+                                           fe_v.shape_value(j, q_index) *
+                                           fe_v.JxW(q_index);
+          }
+        far_field_constraints.distribute_local_to_global(local_mass_matrix,
+                                                         local_dof_indices,
+                                                         mass_matrix);
+      }
+  mass_matrix.compress(VectorOperation::add);
+
+  // Now we compute the covariance matrix by C = A^{-1} * M * A^{-t}. Note that
+  // A is symmetric. So C = A^{-1} * M * A^{-1}. Here we just want extract a
+  // certain column and plot it.
+
+  // We want to checkout the covariance at the center:
+  Point<dim> check_point(0.0, 0.0);
+  // Next we want to find the dof index corresponding to these two points and
+  // define the two unit vectors
+  TrilinosWrappers::MPI::Vector e_vec(locally_owned_dofs, mpi_communicator);
+  e_vec = 0;
+
+  bool         found_center     = false;
+  unsigned int center_dof_index = numbers::invalid_unsigned_int;
+
+  for (const auto &cell : dof_handler.active_cell_iterators())
+    if (cell->is_locally_owned())
+      {
+        cell->get_dof_indices(local_dof_indices);
+        for (const auto vertex_index : cell->vertex_indices())
+          {
+            const Point<dim> vertex = cell->vertex(vertex_index);
+            if (vertex.distance(check_point) < 1e-8)
+              {
+                const unsigned int dof_index = local_dof_indices[vertex_index];
+                e_vec[dof_index]             = 1.0;
+                center_dof_index             = dof_index;
+                found_center                 = true;
+              }
+          }
+      }
+  e_vec.compress(VectorOperation::insert);
+
+  bool global_found_center =
+    Utilities::MPI::logical_or(found_center, mpi_communicator);
+  if (!global_found_center)
+    AssertThrow(false,
+                ExcMessage(
+                  "Did not find the check points in the mesh. Please refine "
+                  "the mesh."));
+
+  // Now we compute left_cov = A^{-1} * M * e_vec
+  TrilinosWrappers::MPI::Vector temp_vector_1(locally_owned_dofs,
+                                              mpi_communicator);
+  TrilinosWrappers::MPI::Vector temp_vector_2(locally_owned_dofs,
+                                              mpi_communicator);
+  TrilinosWrappers::MPI::Vector center_cov(locally_owned_dofs,
+                                           mpi_communicator);
+
+  auto &rhs = problem.get_rhs();
+  rhs       = e_vec;
+  problem.solve();
+  temp_vector_1 = problem.get_solution();
+  mass_matrix.vmult(temp_vector_2, temp_vector_1);
+  rhs = temp_vector_2;
+  far_field_constraints.distribute(rhs);
+  problem.solve();
+  center_cov = problem.get_solution();
+  problem.output_results("center_covariance");
+
+
+  // get the martern covariance function for center point
+  const double kappa = prm->constants.kappa;
+  const double s     = prm->fractional_power.value(Point<dim>());
+  const double nu    = 2.0 * (s - dim / 4.0);
+  const double sigma_square =
+    gsl_sf_gamma(nu) / (gsl_sf_gamma(nu + dim / 2.0) *
+                        pow(4 * numbers::PI, dim / 2.) * pow(kappa, 2 * nu));
+  std::function<double(const Point<dim> &)> matern_covariance =
+    [nu, kappa, sigma_square](const Point<dim> &x) {
+      const double r = x.norm();
+      if (r < 1e-10)
+        return sigma_square;
+      else
+        return sigma_square / (pow(2, nu - 1) * gsl_sf_gamma(nu)) *
+               pow(kappa * r, nu) * gsl_sf_bessel_Knu(nu, kappa * r);
+    };
+
+
+  TrilinosWrappers::MPI::Vector locally_relevant_solution(locally_owned_dofs,
+                                                          locally_relevant_dofs,
+                                                          mpi_communicator);
+  locally_relevant_solution = center_cov;
+
+  auto sol_function =
+    std::make_shared<ScalarFunctionFromFunctionObject<dim>>(matern_covariance);
+  Vector<float> difference_per_cell_l2(
+    problem.get_triangulation().n_active_cells());
+  VectorTools::integrate_difference(mapping,
+                                    dof_handler,
+                                    locally_relevant_solution,
+                                    *sol_function,
+                                    difference_per_cell_l2,
+                                    QWitherdenVincentSimplex<dim>(2),
+                                    VectorTools::L2_norm);
+  double error = VectorTools::compute_global_error(problem.get_triangulation(),
+                                                   difference_per_cell_l2,
+                                                   VectorTools::L2_norm);
+
+  if (Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
+    std::cout << " L2 error: " << error << std::endl;
+
+  // We want to check the error at the center
+  if (found_center)
+    {
+      const double center_exact_value     = matern_covariance(check_point);
+      const double center_numerical_value = center_cov[center_dof_index];
+      const double center_error =
+        std::abs(center_exact_value - center_numerical_value);
+      std::cout << " Center point found at core:     "
+                << Utilities::MPI::this_mpi_process(mpi_communicator)
+                << std::endl;
+      std::cout << " Center point exact value:       " << center_exact_value
+                << std::endl;
+      std::cout << " Center point numerical value:   " << center_numerical_value
+                << std::endl;
+      std::cout << " Center point covariance error:  " << center_error
+                << std::endl;
+    }
+}
 
 TEST(RandomTest, RunRandomProblem)
 {
@@ -577,6 +780,155 @@ TEST(RandomTest, RunVariableOrderCovariance)
   // We want to checkout the covariance at the following two points:
   Point<dim> left_check_point(-0.5, 0.0);
   Point<dim> right_check_point(0.5, 0.0);
+  // Next we want to find the dof index corresponding to these two points and
+  // define the two unit vectors
+  TrilinosWrappers::MPI::Vector e_left(locally_owned_dofs, mpi_communicator);
+  TrilinosWrappers::MPI::Vector e_right(locally_owned_dofs, mpi_communicator);
+
+  bool found_left  = false;
+  bool found_right = false;
+
+  for (const auto &cell : dof_handler.active_cell_iterators())
+    if (cell->is_locally_owned())
+      {
+        cell->get_dof_indices(local_dof_indices);
+        for (const auto vertex_index : cell->vertex_indices())
+          {
+            const Point<dim> vertex = cell->vertex(vertex_index);
+            if (vertex.distance(left_check_point) < 1e-8)
+              {
+                const unsigned int dof_index = local_dof_indices[vertex_index];
+                e_left[dof_index]            = 1.0;
+                found_left                   = true;
+              }
+            if (vertex.distance(right_check_point) < 1e-8)
+              {
+                const unsigned int dof_index = local_dof_indices[vertex_index];
+                e_right[dof_index]           = 1.0;
+                found_right                  = true;
+              }
+          }
+      }
+  e_left.compress(VectorOperation::insert);
+  e_right.compress(VectorOperation::insert);
+
+  found_left  = Utilities::MPI::logical_or(found_left, mpi_communicator);
+  found_right = Utilities::MPI::logical_or(found_right, mpi_communicator);
+
+  if (!found_left || !found_right)
+    AssertThrow(false,
+                ExcMessage(
+                  "Did not find the check points in the mesh. Please refine "
+                  "the mesh."));
+
+  // Now we compute left_cov = A^{-1} * M * e_left and right_cov = A^{-1} * M *
+  // e_right
+  TrilinosWrappers::MPI::Vector temp_vector_1(locally_owned_dofs,
+                                              mpi_communicator);
+  TrilinosWrappers::MPI::Vector temp_vector_2(locally_owned_dofs,
+                                              mpi_communicator);
+  TrilinosWrappers::MPI::Vector left_cov(locally_owned_dofs, mpi_communicator);
+  TrilinosWrappers::MPI::Vector right_cov(locally_owned_dofs, mpi_communicator);
+
+  auto &rhs = problem.get_rhs();
+  rhs       = e_left;
+  problem.solve();
+  temp_vector_1 = problem.get_solution();
+  mass_matrix.vmult(temp_vector_2, temp_vector_1);
+  rhs = temp_vector_2;
+  far_field_constraints.distribute(rhs);
+  problem.solve();
+  left_cov = problem.get_solution();
+  problem.output_results("left_covariance");
+
+  rhs = e_right;
+  problem.solve();
+  temp_vector_1 = problem.get_solution();
+  mass_matrix.vmult(temp_vector_2, temp_vector_1);
+  rhs = temp_vector_2;
+  far_field_constraints.distribute(rhs);
+  problem.solve();
+  right_cov = problem.get_solution();
+  problem.output_results("right_covariance");
+}
+
+TEST(RandomTest, RunBumpOrderCovariance)
+{
+  const unsigned int dim = 2;
+  auto               prm = std::make_shared<TestParameters<dim>>();
+
+  prm->initialize(RESOURCE_DIR "/tests/mpi_random_bump_order.prm",
+                  RESOURCE_DIR "/tests/used_random_bump_order.prm");
+
+  MPIVariableOrder<dim> problem(prm);
+
+  // assemble the system
+  problem.make_grid();
+  problem.setup_system();
+  problem.assemble_system();
+  if (prm->triangulation_parameters.domain_type == "disk")
+    problem.assemble_complement();
+
+  // assemble the mass matrix
+
+  const auto &dof_handler           = problem.get_dof_handler();
+  const auto &fe                    = problem.get_fe();
+  const auto &mapping               = problem.get_fe_mapping();
+  const auto &far_field_constraints = problem.get_constraints();
+  const auto &locally_relevant_dofs = problem.get_locally_relevant_dofs();
+  const auto &locally_owned_dofs    = problem.get_locally_owned_dofs();
+  MPI_Comm    mpi_communicator      = dof_handler.get_communicator();
+
+  DynamicSparsityPattern ff_dsp(locally_relevant_dofs);
+
+  DoFTools::make_sparsity_pattern(dof_handler,
+                                  ff_dsp,
+                                  far_field_constraints,
+                                  false);
+  SparsityTools::distribute_sparsity_pattern(ff_dsp,
+                                             locally_owned_dofs,
+                                             mpi_communicator,
+                                             locally_relevant_dofs);
+  far_field_constraints.condense(ff_dsp);
+
+
+  QGauss<dim>        quad(fe.degree + 1);
+  FEValues<dim>      fe_v(mapping, fe, quad, update_values | update_JxW_values);
+  FullMatrix<double> local_mass_matrix(fe.dofs_per_cell, fe.dofs_per_cell);
+  std::vector<types::global_dof_index> local_dof_indices(fe.dofs_per_cell);
+
+  TrilinosWrappers::SparseMatrix mass_matrix;
+  mass_matrix.reinit(locally_owned_dofs,
+                     locally_owned_dofs,
+                     ff_dsp,
+                     mpi_communicator);
+
+  for (const auto &cell : dof_handler.active_cell_iterators())
+    if (cell->is_locally_owned())
+      {
+        local_mass_matrix = 0;
+        cell->get_dof_indices(local_dof_indices);
+        fe_v.reinit(cell);
+        for (unsigned int q_index = 0; q_index < quad.size(); ++q_index)
+          for (unsigned int i = 0; i < fe.dofs_per_cell; ++i)
+            for (unsigned int j = 0; j < fe.dofs_per_cell; ++j)
+              local_mass_matrix(i, j) += fe_v.shape_value(i, q_index) *
+                                         fe_v.shape_value(j, q_index) *
+                                         fe_v.JxW(q_index);
+
+        far_field_constraints.distribute_local_to_global(local_mass_matrix,
+                                                         local_dof_indices,
+                                                         mass_matrix);
+      }
+  mass_matrix.compress(VectorOperation::add);
+
+  // Now we compute the covariance matrix by C = A^{-1} * M * A^{-t}. Note that
+  // A is symmetric. So C = A^{-1} * M * A^{-1}. Here we just want extract a
+  // certain column and plot it.
+
+  // We want to checkout the covariance at the following two points:
+  Point<dim> left_check_point(-0.75, -0.75);
+  Point<dim> right_check_point(0.75, 0.75);
   // Next we want to find the dof index corresponding to these two points and
   // define the two unit vectors
   TrilinosWrappers::MPI::Vector e_left(locally_owned_dofs, mpi_communicator);
