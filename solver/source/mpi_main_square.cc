@@ -78,7 +78,7 @@ main(int argc, char *argv[])
           MPIVariableOrder<dim> problem(prm);
 
           problem.run_disk();
-          problem.get_timer().print_summary();
+          // problem.get_timer().print_summary();
         }
     }
   catch (std::exception &exc)

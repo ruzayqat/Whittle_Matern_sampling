@@ -157,7 +157,7 @@ namespace Step40
     system_rhs.reinit(locally_owned_dofs, mpi_communicator);
 
     constraints.clear();
-    constraints.reinit(locally_relevant_dofs);
+    constraints.reinit(locally_owned_dofs, locally_relevant_dofs);
     DoFTools::make_hanging_node_constraints(dof_handler, constraints);
     VectorTools::interpolate_boundary_values(
       mapping, dof_handler, 0, Functions::ZeroFunction<dim>(), constraints);
@@ -259,7 +259,7 @@ namespace Step40
 #ifdef USE_PETSC_LA
     LA::SolverCG solver(solver_control, mpi_communicator);
 #else
-    LA::SolverCG             solver(solver_control);
+    LA::SolverCG solver(solver_control);
 #endif
 
     LA::MPI::PreconditionAMG preconditioner;
@@ -497,18 +497,4 @@ TEST(MPIRandomVectorTest, DistributedRandomVector2)
       std::cout << "MEAN: " << global_mean << std::endl;
       std::cout << "STDV: " << global_stdv << std::endl;
     }
-}
-
-TEST(MPIRandomVectorTest, DiskTest)
-{
-  const unsigned int dim = 2;
-  auto               prm = std::make_shared<TestParameters<dim>>();
-
-  prm->initialize(RESOURCE_DIR "/tests/mpi_random_tests.prm",
-                  RESOURCE_DIR "/tests/used_mpi_random_tests.prm");
-
-  MPIVariableOrder<dim> problem(prm);
-
-  problem.run_random_problem();
-  problem.get_timer().print_summary();
 }

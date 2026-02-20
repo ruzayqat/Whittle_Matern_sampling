@@ -109,7 +109,7 @@ subsection Triangulation settings
   set Number of global refinements = 4
   set Domain type                  = geometric_disk
   set Nonlocal boundary condition  = false
-  set Domain size                  = 2.0
+  set Domain size                  = 2
 end
 
 
@@ -122,7 +122,7 @@ end
 
 subsection Fast Multiple Method Settings
   set N interpolation points = 8
-  set Number of bodies per each leaf = 64
+  set Number of bodies per each leaf = 32
   set Admissiblility parameter = 1.
 end
 

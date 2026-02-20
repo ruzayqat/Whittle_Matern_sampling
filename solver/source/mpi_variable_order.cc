@@ -7,6 +7,7 @@
 #include <deal.II/distributed/grid_refinement.h>
 
 #include <deal.II/dofs/dof_accessor.h>
+#include <deal.II/dofs/dof_renumbering.h>
 #include <deal.II/dofs/dof_tools.h>
 
 #include <deal.II/fe/fe_values.h>
@@ -72,7 +73,6 @@ MPIVariableOrder<dim>::MPIVariableOrder(
   , mapping(FE_SimplexP<dim>(1))
   , serial_dof_handler(serial_triangulation)
   , hmatrix(0)
-  , random_generator(mpi_communicator)
   , timer(mpi_communicator,
           pcout,
           TimerOutput::summary,
@@ -134,18 +134,16 @@ MPIVariableOrder<dim>::make_grid()
     }
   triangulation.create_triangulation(construction_data);
 
-  // DataOut<dim> data_out;
-  // data_out.attach_triangulation(triangulation);
-  // Vector<float> subdomain(triangulation.n_active_cells());
-  // for (unsigned int i = 0; i < subdomain.size(); ++i)
-  //   subdomain(i) = triangulation.locally_owned_subdomain();
-  // data_out.add_data_vector(subdomain, "subdomain");
+  DataOut<dim> data_out;
+  data_out.attach_triangulation(triangulation);
+  Vector<float> subdomain(triangulation.n_active_cells());
+  for (unsigned int i = 0; i < subdomain.size(); ++i)
+    subdomain(i) = triangulation.locally_owned_subdomain();
+  data_out.add_data_vector(subdomain, "subdomain");
 
-  // std::cout << "TEST" << std::endl;
 
-  // data_out.build_patches(mapping);
-  // std::cout << "TEST2" << std::endl;
-  // data_out.write_vtu_with_pvtu_record("./", "mpi_grid", 0, mpi_communicator);
+  data_out.build_patches(mapping);
+  data_out.write_vtu_with_pvtu_record("./", "mpi_grid", 0, mpi_communicator);
 
   timer.leave_subsection();
 }
@@ -165,8 +163,8 @@ MPIVariableOrder<dim>::setup_system()
   pcout << "Number of degrees of freedom: " << dof_handler.n_dofs()
         << std::endl;
 
-  locally_owned_dofs = dof_handler.locally_owned_dofs();
-  DoFTools::extract_locally_relevant_dofs(dof_handler, locally_relevant_dofs);
+  locally_owned_dofs    = dof_handler.locally_owned_dofs();
+  locally_relevant_dofs = DoFTools::extract_locally_relevant_dofs(dof_handler);
 
   vertex_to_cell_dof_map.resize(locally_relevant_dofs.n_elements());
   std::vector<types::global_dof_index> local_indices(fe.dofs_per_cell);
@@ -187,7 +185,7 @@ MPIVariableOrder<dim>::setup_system()
       }
 
   near_field_constraints.clear();
-  near_field_constraints.reinit(locally_relevant_dofs);
+  near_field_constraints.reinit(locally_owned_dofs, locally_relevant_dofs);
   DoFTools::make_hanging_node_constraints(dof_handler, near_field_constraints);
 
   near_field_constraints.close();
@@ -230,7 +228,7 @@ MPIVariableOrder<dim>::setup_system()
   //                         mpi_communicator);
 
   far_field_constraints.clear();
-  far_field_constraints.reinit(locally_relevant_dofs);
+  far_field_constraints.reinit(locally_owned_dofs, locally_relevant_dofs);
   DoFTools::make_hanging_node_constraints(dof_handler, far_field_constraints);
   VectorTools::interpolate_boundary_values(dof_handler,
                                            0,
@@ -289,6 +287,19 @@ MPIVariableOrder<dim>::setup_system()
   const unsigned int rank = Utilities::MPI::this_mpi_process(mpi_communicator);
   unsigned int       cell_count = 0;
   serial_dof_handler.distribute_dofs(fe);
+  unsigned int n_active_cells = serial_triangulation.n_active_cells();
+  std::vector<typename DoFHandler<dim>::active_cell_iterator> cell_order(
+    n_active_cells);
+  unsigned int order_cell_count         = 0;
+  unsigned int order_reverse_cell_count = n_active_cells - 1;
+  for (const auto &cell : serial_dof_handler.active_cell_iterators())
+    if (cell->center()[0] < 0)
+      cell_order[order_cell_count++] = cell;
+    else
+      cell_order[order_reverse_cell_count--] = cell;
+  DoFRenumbering::cell_wise(serial_dof_handler, cell_order);
+
+
   MPI_Barrier(mpi_communicator);
 
   for (auto cell : dof_handler.active_cell_iterators())
@@ -1161,7 +1172,7 @@ MPIVariableOrder<dim>::Tvmult(TrilinosWrappers::MPI::Vector       &dst,
 
 template <int dim>
 void
-MPIVariableOrder<dim>::output_results() const
+MPIVariableOrder<dim>::output_results(const std::string &filename) const
 {
   TrilinosWrappers::MPI::Vector locally_relevant_solution(locally_owned_dofs,
                                                           locally_relevant_dofs,
@@ -1171,7 +1182,7 @@ MPIVariableOrder<dim>::output_results() const
   DataOut<dim> data_out;
   data_out.attach_dof_handler(dof_handler);
   data_out.add_data_vector(locally_relevant_solution,
-                           "solution",
+                           filename,
                            DataOut<dim>::type_dof_data);
 
   Vector<float> subdomain(triangulation.n_active_cells());
@@ -1184,8 +1195,9 @@ MPIVariableOrder<dim>::output_results() const
   data_out.build_patches(mapping);
 
   data_out.write_vtu_with_pvtu_record(
-    "./", "solution", 0, mpi_communicator, 2, 8);
-  pcout << "Write distributed solution file: solution_00.pvtu" << std::endl;
+    "./", filename, 0, mpi_communicator, 2, 8);
+  pcout << "Write distributed solution file: " << filename << "_00.pvtu"
+        << std::endl;
 
   // get serial solution
   // TrilinosWrappers::MPI::Vector
@@ -1305,19 +1317,19 @@ MPIVariableOrder<dim>::solve()
 
   SolverControl solver_control(prm->solver_parameters.maxiter,
                                prm->solver_parameters.abstol);
-  auto          print_condition_number = [&](double condition_number) {
-    pcout << "  Estimated conditioner number : " << condition_number
-          << std::endl;
-  };
+  // auto          print_condition_number = [&](double condition_number) {
+  //   pcout << "  Estimated conditioner number : " << condition_number
+  //         << std::endl;
+  // };
   SolverCG<TrilinosWrappers::MPI::Vector> solver(solver_control);
 
-  solver.connect_condition_number_slot(print_condition_number);
-  solver.connect([&](const unsigned int iteration,
-                     const double       check_value,
-                     const TrilinosWrappers::MPI::Vector &) {
-    pcout << "CG iterate " << iteration << ": " << check_value << std::endl;
-    return SolverControl::success;
-  });
+  // solver.connect_condition_number_slot(print_condition_number);
+  // solver.connect([&](const unsigned int iteration,
+  //                    const double       check_value,
+  //                    const TrilinosWrappers::MPI::Vector &) {
+  //   pcout << "CG iterate " << iteration << ": " << check_value << std::endl;
+  //   return SolverControl::success;
+  // });
 
   if (prm->solver_parameters.precondition_type == "identity" ||
       prm->solver_parameters.precondition_type == "all")
@@ -1369,9 +1381,9 @@ MPIVariableOrder<dim>::solve()
       solver.solve(*this, solution, rhs, jacobi);
     }
 
-  pcout << "SOLVE: " << solver_control.last_step()
-        << " CG iterations needed to obtain convergence." << std::endl;
-  pcout << "Solution l2 norm: " << solution.l2_norm() << std::endl;
+  // pcout << "SOLVE: " << solver_control.last_step()
+  //       << " CG iterations needed to obtain convergence." << std::endl;
+  // pcout << "Solution l2 norm: " << solution.l2_norm() << std::endl;
   far_field_constraints.distribute(solution);
   timer.leave_subsection();
 }
@@ -1462,80 +1474,6 @@ MPIVariableOrder<dim>::run()
   assemble_system();
   solve();
   output_results();
-}
-
-template <int dim>
-void
-MPIVariableOrder<dim>::run_random_problem()
-{
-  make_grid();
-  setup_system();
-  assemble_system();
-  if (prm->triangulation_parameters.domain_type == "disk")
-    assemble_complement();
-
-  TrilinosWrappers::SparseMatrix mass_matrix;
-  mass_matrix.reinit(far_field_matrix);
-  FEValues<dim> fe_values(mapping,
-                          fe,
-                          quadrature_formula,
-                          update_values | update_JxW_values);
-  unsigned int  n_dofs_per_cell = fe.dofs_per_cell;
-  mass_matrix                   = 0;
-  FullMatrix<double> local_mass(n_dofs_per_cell, n_dofs_per_cell);
-  for (auto &cell : dof_handler.active_cell_iterators())
-    if (cell->is_locally_owned() && cell->material_id() != 1)
-      {
-        fe_values.reinit(cell);
-        local_mass = 0;
-
-        for (unsigned int q = 0; q < quadrature_formula.size(); ++q)
-          {
-            const double JxW = fe_values.JxW(q);
-            for (unsigned int i = 0; i < n_dofs_per_cell; ++i)
-              {
-                const double u = fe_values.shape_value(i, q);
-                for (unsigned int j = 0; j < n_dofs_per_cell; ++j)
-                  {
-                    const double v = fe_values.shape_value(j, q);
-                    local_mass(i, j) += u * v * JxW;
-                  }
-              }
-
-            std::vector<types::global_dof_index> dof_indices(n_dofs_per_cell);
-            cell->get_dof_indices(dof_indices);
-            for (unsigned int i = 0; i < n_dofs_per_cell; ++i)
-              if (!far_field_constraints.is_constrained(dof_indices[i]))
-                for (unsigned int j = 0; j < n_dofs_per_cell; ++j)
-                  if (!far_field_constraints.is_constrained(dof_indices[j]))
-                    {
-                      mass_matrix.add(dof_indices[i],
-                                      dof_indices[j],
-                                      local_mass(i, j));
-                    }
-          }
-      }
-  mass_matrix.compress(VectorOperation::add);
-
-  double       mean_square_approx = 0;
-  unsigned int n_sampling         = 1000;
-
-
-  for (unsigned int kk = 0; kk < n_sampling; ++kk)
-    {
-      solution = 0;
-      random_generator.get_distributed_random_rhs(dof_handler,
-                                                  far_field_constraints,
-                                                  rhs);
-      solve();
-      mean_square_approx +=
-        mass_matrix.matrix_scalar_product(solution, solution);
-    }
-  mean_square_approx /= n_sampling;
-
-  pcout << "   Approximation: " << mean_square_approx << std::endl;
-
-  // output_results();
 }
 
 

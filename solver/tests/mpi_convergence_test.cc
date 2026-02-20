@@ -98,7 +98,7 @@ TEST(MPIConvergenceTest, TestExponentialFunction)
 
   problem.compute_error(test_sol_function);
 
-  problem.get_timer().print_summary();
+  // problem.get_timer().print_summary();
 }
 
 TEST(MPIConvergenceTest, TestKappaZero)
@@ -132,5 +132,5 @@ TEST(MPIConvergenceTest, TestKappaZero)
 
   problem.compute_error(test_sol_function);
 
-  problem.get_timer().print_summary();
+  // problem.get_timer().print_summary();
 }

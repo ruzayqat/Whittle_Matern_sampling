@@ -1053,19 +1053,11 @@ namespace FDAssembler
             const double rho =
               sqrt(polar_sum * polar_sum + radius_square - q_x.square()) -
               polar_sum;
-            const double bessel_I_positive =
-              gsl_sf_bessel_Inu(power, kappa * rho);
-            const double bessel_I_negative =
-              gsl_sf_bessel_Knu(power, kappa * rho) * sin(power * numbers::PI) /
-                numbers::PI * 2.0 +
-              bessel_I_positive;
 
-            psi += coe * 0.5 * pow(rho, -power) / kappa *
-                   (bessel_I_negative * gsl_sf_gamma(power) *
-                      gsl_sf_gamma(1 - power) +
-                    bessel_I_positive * gsl_sf_gamma(-power) *
-                      gsl_sf_gamma(1 + power)) *
-                   quad_theta.weight(qtheta) * 2 * numbers::PI;
+            psi += coe / kappa * gsl_sf_bessel_Knu(power, kappa * rho) *
+                   pow(rho, -power) * quad_theta.weight(qtheta) * 2 *
+                   numbers::PI;
+
             // psi += coe / (pow(rho, 2. * power) * (2 * power)) *
             //        quad_theta.weight(qtheta) * 2 * numbers::PI;
           }

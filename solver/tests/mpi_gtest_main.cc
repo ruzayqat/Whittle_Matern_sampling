@@ -1,5 +1,6 @@
 #include <deal.II/base/mpi.h>
 
+#include <gsl/gsl_errno.h>
 #include <gtest/gtest.h>
 
 int
@@ -8,6 +9,11 @@ main(int argc, char *argv[])
   using namespace dealii;
   Utilities::MPI::MPI_InitFinalize mpi_initialization(argc, argv, 1);
   ::testing::InitGoogleTest(&argc, argv);
+
+  // // Disable GSL's default error handler so underflow/overflow do not abort
+  // the
+  // // process. GSL functions will return error codes or special values
+  // instead. gsl_set_error_handler_off();
 
   // // if (argc > 2)
   // {
