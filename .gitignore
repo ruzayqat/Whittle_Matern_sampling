@@ -2,3 +2,5 @@ build/
 .vscode/
 build_xcode/
 new-model.yaml
+thrust/.DS_Store
+h2opus/.DS_Store

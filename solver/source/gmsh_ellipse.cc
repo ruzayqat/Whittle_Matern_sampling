@@ -188,10 +188,11 @@ namespace ProblemEllipse
     const double       radius = prm->triangulation_parameters.domain_size;
     const unsigned int n_refines =
       prm->triangulation_parameters.n_global_refinements;
-    const unsigned int  n_points_on_circle = 12 * n_refines;
-    const double        theta = 2 * numbers::PI / n_points_on_circle;
-    const double        h     = 0.01;
-    const unsigned int  rn    = 4;
+    const unsigned int n_points_on_circle = 12 * n_refines;
+    const double       theta = 2 * numbers::PI / n_points_on_circle;
+    const double       h     = 0.01;
+    const unsigned int rn =
+      static_cast<unsigned int>(std::ceil(std::log2(radius)));
     std::vector<double> r_list(rn + 1);
     for (unsigned int k = 0; k < rn + 1; k++)
       r_list[k] = radius / pow(2, k);

@@ -302,7 +302,7 @@ TEST(RandomTest, CheckCovarianceConvergence)
     std::cout << " L2 error: " << error << std::endl;
 
   // We want to check the error at the center
-  if (found_center)
+  if (found_center && Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
     {
       const double center_exact_value     = matern_covariance(check_point);
       const double center_numerical_value = center_cov[center_dof_index];

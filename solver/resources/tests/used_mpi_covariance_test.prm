@@ -62,7 +62,7 @@ end
 
 subsection Constants
   # controls the corelation range of the random field W
-  set kappa = 5 # default: 1
+  set kappa = 0.5 # default: 1
 
   # parameter related to the variance of solution u
   set tau   = 1
@@ -121,8 +121,8 @@ end
 
 
 subsection Fractional Order Range Settings
-  set Max order = 0.55 # default: 0.9
-  set Min order = 0.55 # default: 0.5
+  set Max order = 0.6 # default: 0.9
+  set Min order = 0.6 # default: 0.5
 end
 
 
@@ -323,12 +323,12 @@ end
 
 subsection Triangulation settings
   set Boundary mapping degree      = 1
-  set Domain size                  = 4              # default: 1
+  set Domain size                  = 100            # default: 1
   # The domain can be cube, l-shaped, cube slit or a msh-file using a relative
   # path
   set Domain type                  = geometric_disk # default: disk
   set Nonlocal boundary condition  = false
-  set Number of global refinements = 2
+  set Number of global refinements = 3              # default: 2
 end
 
 
