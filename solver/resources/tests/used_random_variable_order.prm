@@ -328,7 +328,7 @@ subsection Triangulation settings
   # path
   set Domain type                  = cube  # default: disk
   set Nonlocal boundary condition  = false
-  set Number of global refinements = 2
+  set Number of global refinements = 5     # default: 2
 end
 
 

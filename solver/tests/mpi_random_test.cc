@@ -12,6 +12,7 @@
 #include <gsl/gsl_sf_gamma.h>
 #include <gtest/gtest.h>
 
+#include "FractionalVO/dealii_utilities.h"
 #include "FractionalVO/gmsh_ellipse.h"
 #include "FractionalVO/mpi_variable_order.h"
 #include "FractionalVO/parameter.h"
@@ -999,4 +1000,53 @@ TEST(RandomTest, RunBumpOrderCovariance)
   problem.solve();
   right_cov = problem.get_solution();
   problem.output_results("right_covariance");
+}
+
+
+TEST(RandomTest, FloweryTest)
+{
+  const unsigned int dim = 2;
+  auto               prm = std::make_shared<TestParameters<dim>>();
+
+  prm->initialize(RESOURCE_DIR "/tests/mpi_main_flowery.prm",
+                  RESOURCE_DIR "/tests/used_mpi_main_flowery.prm");
+
+  if (Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0)
+    {
+      ProblemEllipse::get_gmsh_flowery(prm);
+    }
+  MPI_Barrier(MPI_COMM_WORLD);
+
+  MPIVariableOrder<dim> problem(prm);
+
+  const auto        &mpi_communicator = problem.get_mpi_communicator();
+  const unsigned int rank = Utilities::MPI::this_mpi_process(mpi_communicator);
+
+  if (rank == 0)
+    std::cout << "Constructing the discrete operator ... \n";
+
+  problem.make_grid();
+  problem.setup_system();
+  problem.assemble_system();
+  if (prm->triangulation_parameters.domain_type == "disk")
+    problem.assemble_complement();
+
+  const auto &dof_handler           = problem.get_dof_handler();
+  const auto &mapping               = problem.get_fe_mapping();
+  const auto &far_field_constraints = problem.get_constraints();
+
+
+  dealii::spde::DistributedRandomVectorGenerator<dim> random_generator(
+    mpi_communicator, 0.0, 1.0);
+
+  auto &rhs      = problem.get_rhs();
+  auto &solution = problem.get_solution();
+
+  solution = 0;
+  rhs      = 0;
+  random_generator.get_distributed_random_rhs(dof_handler,
+                                              far_field_constraints,
+                                              rhs);
+  problem.solve();
+  problem.output_results("flowery_random_sample");
 }

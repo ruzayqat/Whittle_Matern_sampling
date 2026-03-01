@@ -794,9 +794,7 @@ MPIVariableOrder<dim>::mpi_compute_density_values()
   MPI_Win win;
   double *quad_points_and_weights;
 
-  MPI_Info info;
-  MPI_Info_create(&info);
-  MPI_Info_set(info, "alloc_shared_quad_points_and_weights", "true");
+  MPI_Info     info = MPI_INFO_NULL;
   unsigned int n_quad_points =
     serial_triangulation.n_active_cells() * quadrature_formula.size();
   int shared_data_size = (dim + 1) * n_quad_points;

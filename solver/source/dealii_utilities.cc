@@ -484,6 +484,53 @@ namespace dealii
               grid_out.write_vtk(tria_serial, out);
             }
         }
+      else if (prm->triangulation_parameters.domain_type == "flowery")
+        {
+          std::string extension =
+            prm->triangulation_parameters.domain_type.substr(
+              prm->triangulation_parameters.domain_type.find_last_of('.') + 1);
+          GridIn<dim> grid_in;
+          grid_in.attach_triangulation(tria_serial);
+          std::ifstream input_file("embedded_flowery.msh");
+          AssertThrow(input_file,
+                      ExcIO(prm->triangulation_parameters.domain_type));
+          grid_in.read_msh(input_file);
+
+          for (const auto &cell : tria_serial.active_cell_iterators())
+            {
+              cell->set_manifold_id(numbers::flat_manifold_id);
+              for (auto &face : cell->face_iterators())
+                face->set_manifold_id(numbers::flat_manifold_id);
+            }
+
+          const double R  = 0.3;
+          const double Cx = 0.5;
+          const double Cy = 0.5;
+          const double r  = 0.1;
+          const double w  = 12;
+          for (const auto &cell : tria_serial.active_cell_iterators())
+            {
+              const auto   cell_center = cell->center();
+              const double distance =
+                sqrt(pow(cell_center[0] - Cx, 2) + pow(cell_center[1] - Cy, 2));
+              const double angle =
+                atan2(cell_center[1] - Cy, cell_center[0] - Cx);
+              const double radius = R + r * cos(w * angle / 2.);
+              if (distance > radius)
+                cell->set_material_id(1);
+              else
+                cell->set_material_id(0);
+            }
+
+          if (Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0)
+            {
+              // output the grid to visualize the flowery domain as well as the
+              // material ids
+              std::ofstream out("grid_flowery.vtk");
+              GridOut       grid_out;
+              grid_out.write_vtk(tria_serial, out);
+            }
+        }
       else
         {
           GridIn<dim> grid_in;

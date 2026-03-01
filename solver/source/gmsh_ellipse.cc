@@ -257,5 +257,163 @@ namespace ProblemEllipse
     gmsh::finalize();
   }
 
+  void
+  get_gmsh_flowery(std::shared_ptr<TestParameters<2>> prm)
+  {
+    gmsh::initialize();
+    gmsh::model::add("problem_flowery");
+
+    const double R  = 0.3;
+    const double Cx = 0.5;
+    const double Cy = 0.5;
+    const double r  = 0.1;
+    const double w  = 12;
+    const double h  = 0.02;
+
+    const double boundary_size = 1;
+    gmsh::model::geo::addPoint(0, 0, 0, h, 1);
+    gmsh::model::geo::addPoint(boundary_size, 0, 0, h, 2);
+    gmsh::model::geo::addPoint(boundary_size, boundary_size, 0, h, 3);
+    gmsh::model::geo::addPoint(0, boundary_size, 0, h, 4);
+
+    gmsh::model::geo::addLine(1, 2, 1);
+    gmsh::model::geo::addLine(2, 3, 2);
+    gmsh::model::geo::addLine(3, 4, 3);
+    gmsh::model::geo::addLine(4, 1, 4);
+
+    gmsh::model::geo::addCurveLoop({1, 2, 3, 4}, 1);
+    gmsh::model::geo::addPlaneSurface({1}, 1);
+    // outer square loop; the plane surface will be created after adding the
+    // flowery inner loop so that the hole is accounted for
+
+    const double pi = numbers::PI;
+
+    const unsigned int n_points_on_flowery = 128; // adjust as needed
+
+    // flowery parameter-to-point function
+    auto flowery_point = [&](double theta) -> std::pair<double, double> {
+      const double x = Cx + (R + r * cos(w * pi * theta)) * cos(2 * pi * theta);
+      const double y = Cy + (R + r * cos(w * pi * theta)) * sin(2 * pi * theta);
+      return {x, y};
+    };
+
+    // first sample the curve densely to compute cumulative length
+    const unsigned int  dense_samples = 200000; // sufficiently large
+    std::vector<double> dense_theta(dense_samples + 1);
+    std::vector<double> dense_arc(dense_samples + 1);
+    dense_arc[0] = 0.0;
+    for (unsigned int i = 0; i <= dense_samples; ++i)
+      dense_theta[i] = 2.0 * pi * i / dense_samples;
+
+    // compute length of each small segment
+    for (unsigned int i = 1; i <= dense_samples; ++i)
+      {
+        auto [x1, y1] = flowery_point(dense_theta[i - 1]);
+        auto [x2, y2] = flowery_point(dense_theta[i]);
+        double dx     = x2 - x1;
+        double dy     = y2 - y1;
+        dense_arc[i]  = dense_arc[i - 1] + std::hypot(dx, dy);
+      }
+    double total_arc = dense_arc[dense_samples];
+
+    // determine theta values at equal arc increments via lookup
+    std::vector<double> theta_values(n_points_on_flowery);
+    for (unsigned int k = 0; k < n_points_on_flowery; ++k)
+      {
+        double target = (k + 1) * total_arc / n_points_on_flowery;
+        // binary search dense_arc
+        int lo = 0, hi = dense_samples;
+        while (hi - lo > 1)
+          {
+            int mid = (lo + hi) / 2;
+            if (dense_arc[mid] < target)
+              lo = mid;
+            else
+              hi = mid;
+          }
+        double t_lo = dense_theta[lo];
+        double t_hi = dense_theta[hi];
+        double a_lo = dense_arc[lo];
+        double a_hi = dense_arc[hi];
+        theta_values[k] =
+          t_lo + (target - a_lo) / (a_hi - a_lo) * (t_hi - t_lo);
+      }
+
+    // create the equally-spaced points
+    std::vector<std::pair<double, double>> flowery_pts;
+    flowery_pts.reserve(n_points_on_flowery);
+    for (unsigned int k = 0; k < n_points_on_flowery; ++k)
+      {
+        auto [x, y] = flowery_point(theta_values[k]);
+        flowery_pts.emplace_back(x, y);
+        gmsh::model::geo::addPoint(x, y, 0, h, k + 5);
+      }
+
+    // debug: compute distances between successive CAD points
+    {
+      double min_d = 1e18, max_d = 0;
+      double sum_d = 0;
+      for (unsigned int k = 0; k < n_points_on_flowery; ++k)
+        {
+          auto [x1, y1] = flowery_pts[k];
+          auto [x2, y2] = flowery_pts[(k + 1) % n_points_on_flowery];
+          double d      = std::hypot(x2 - x1, y2 - y1);
+          min_d         = std::min(min_d, d);
+          max_d         = std::max(max_d, d);
+          sum_d += d;
+        }
+      double avg = sum_d / n_points_on_flowery;
+      std::cout << "flowery spacing: min=" << min_d << " avg=" << avg
+                << " max=" << max_d << "\n";
+    }
+
+    std::vector<int> point_indices(n_points_on_flowery);
+    for (unsigned int k = 0; k < n_points_on_flowery; ++k)
+      point_indices[k] = k + 5;
+
+    // add explicit lines connecting the flowery points (closed loop)
+    std::vector<int> flowery_line_tags;
+    for (unsigned int k = 0; k < n_points_on_flowery; ++k)
+      {
+        int a  = point_indices[k];
+        int b  = point_indices[(k + 1) % n_points_on_flowery];
+        int lt = gmsh::model::geo::addLine(a, b);
+        flowery_line_tags.push_back(lt);
+      }
+
+    // // create curve loop and surface with the flowery lines as an inner
+    // boundary int flowery_curve_loop =
+    // gmsh::model::geo::addCurveLoop(flowery_line_tags);
+    // gmsh::model::geo::addPlaneSurface({1, flowery_curve_loop});
+
+    // enforce exactly one mesh element per CAD segment by giving each
+    // flowery line two transfinite points (start and end).  Because we
+    // already placed CAD points at equal arc‐length positions, this results
+    // in equal spacing along the complete curve.
+    for (int lt : flowery_line_tags)
+      gmsh::model::geo::mesh::setTransfiniteCurve(lt, 2);
+
+    gmsh::model::geo::synchronize();
+
+    gmsh::model::mesh::embed(0, point_indices, 2, 1);
+
+    gmsh::model::geo::synchronize();
+
+    // Mesh settings
+    gmsh::option::setNumber("Mesh.Algorithm", 5);
+    // gmsh::option::setNumber("Mesh.RecombineAll", 1);
+    // gmsh::option::setNumber("Mesh.RecombinationAlgorithm", 2);
+    gmsh::option::setNumber("Mesh.SubdivisionAlgorithm", 2);
+    gmsh::option::setNumber("Mesh.Smoothing", 6);
+    gmsh::option::setNumber("Mesh.MeshSizeMin", 0.02);
+    gmsh::option::setNumber("Mesh.MeshSizeMax", 0.02);
+    // gmsh::option::setNumber("Mesh.MeshSizeFactor", 2.0);
+
+    // Meshing
+    gmsh::model::mesh::generate(2);
+    gmsh::write("embedded_flowery.msh");
+    gmsh::finalize();
+  }
+
   template void get_gmsh_grid<2>(std::shared_ptr<EllipticProblemParameters<2>>);
 } // namespace ProblemEllipse
