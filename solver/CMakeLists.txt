@@ -73,6 +73,7 @@ if(PROJECT_ENABLE_TESTS)
 
     find_package(GTest REQUIRED)
     include_directories(${GTEST_INCLUDE_DIR})
+    message(STATUS "GTest headers at " ${GTEST_INCLUDE_DIR})
 
     add_subdirectory(tests tests)
     message(STATUS "GTests enabled.")
