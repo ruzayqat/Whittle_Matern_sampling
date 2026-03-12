@@ -531,6 +531,68 @@ namespace dealii
               grid_out.write_vtk(tria_serial, out);
             }
         }
+      else if (prm->triangulation_parameters.domain_type == "vtk")
+        {
+          std::string extension =
+            prm->triangulation_parameters.domain_type.substr(
+              prm->triangulation_parameters.domain_type.find_last_of('.') + 1);
+          GridIn<dim> grid_in;
+          grid_in.attach_triangulation(tria_serial);
+          const std::string mesh_file =
+            !prm->triangulation_parameters.domain_mesh_file.empty() ?
+              prm->triangulation_parameters.domain_mesh_file :
+              "ma_domain.vtk";
+          std::ifstream input_file(mesh_file);
+          AssertThrow(input_file, ExcIO(mesh_file));
+          grid_in.read_vtk(input_file);
+
+          for (const auto &cell : tria_serial.active_cell_iterators())
+            {
+              cell->set_manifold_id(numbers::flat_manifold_id);
+              for (auto &face : cell->face_iterators())
+                face->set_manifold_id(numbers::flat_manifold_id);
+            }
+          // Now we have to define the material id for the computational
+          // purpose. The original material id will be moved to the user flags
+          for (auto &cell : tria_serial.active_cell_iterators())
+            {
+              switch (cell->material_id())
+                {
+                  case 1: // MA area, interior of the domain
+                    cell->recursively_set_user_index(1);
+                    cell->set_material_id(0);
+                    break;
+                  case 2: // MA near sea area, interior of the domain
+                    cell->recursively_set_user_index(2);
+                    cell->set_material_id(0);
+                    break;
+                  case 3: // Other states area, interior of the domain
+                    cell->recursively_set_user_index(3);
+                    cell->set_material_id(0);
+                    break;
+                  case 4: // Sea area, exterior of the domain
+                    cell->recursively_set_user_index(4);
+                    cell->set_material_id(1);
+                    break;
+                  case 5: // Other states area, exterior of the domain
+                    cell->recursively_set_user_index(5);
+                    cell->set_material_id(1);
+                    break;
+                  default:
+                    AssertThrow(false,
+                                ExcMessage(
+                                  "Unexpected material id in the input grid"));
+                    break;
+                }
+            }
+
+          if (Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0)
+            {
+              std::ofstream out("grid_ma.vtk");
+              GridOut       grid_out;
+              grid_out.write_vtk(tria_serial, out);
+            }
+        }
       else
         {
           GridIn<dim> grid_in;

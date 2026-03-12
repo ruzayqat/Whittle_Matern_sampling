@@ -554,7 +554,6 @@ TEST(RandomTest, RunVariableOrder)
 
   MPIVariableOrder<dim> problem(prm);
 
-
   const auto        &mpi_communicator = problem.get_mpi_communicator();
   const unsigned int rank = Utilities::MPI::this_mpi_process(mpi_communicator);
 

@@ -22,6 +22,7 @@ set(_mpi_tests
 	mpi_random_vector_test.cc
 	mpi_convergence_test.cc
 	mpi_random_test.cc
+	mpi_ma_test.cc
 )
 set(_mpi_source_tests
 	${_mpi_main}

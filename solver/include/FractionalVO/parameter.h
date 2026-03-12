@@ -23,10 +23,12 @@ public:
                             unsigned int mapping_degree              = 1,
                             std::string  domain_type                 = "disk",
                             bool         nonlocal_boundary_condition = false,
-                            double       domain_size                 = 1.0)
+                            double       domain_size                 = 1.0,
+                            std::string  domain_mesh_file            = "")
       : n_global_refinements(n_global_refinements)
       , mapping_degree(mapping_degree)
       , domain_type(domain_type)
+      , domain_mesh_file(domain_mesh_file)
       , nonlocal_boundary_condition(nonlocal_boundary_condition)
       , domain_size(domain_size)
     {}
@@ -43,6 +45,10 @@ public:
           domain_type,
           "The domain can be cube, l-shaped, cube slit or a msh-file "
           "using a relative path");
+        prm.add_parameter(
+          "Domain mesh file",
+          domain_mesh_file,
+          "Full or relative path to the mesh file used when Domain type is ma (vtk)");
         prm.add_parameter("Nonlocal boundary condition",
                           nonlocal_boundary_condition);
         prm.add_parameter("Domain size", domain_size);
@@ -53,6 +59,7 @@ public:
     unsigned int n_global_refinements;
     unsigned int mapping_degree;
     std::string  domain_type;
+    std::string  domain_mesh_file;
     bool         nonlocal_boundary_condition;
     double       domain_size;
   };
