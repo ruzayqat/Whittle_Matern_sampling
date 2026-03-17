@@ -8,8 +8,32 @@
 #include <gsl/gsl_sf_bessel.h>
 #include <gsl/gsl_sf_gamma.h>
 
+#include <cmath>
+
 
 using namespace dealii;
+
+double
+besselk_modified(double nu, double z)
+{
+  constexpr double tol_small = 1e-4;
+  constexpr double tol_large = 5e4;
+
+  if (z == 0.0)
+    return std::numeric_limits<double>::infinity();
+
+  if (z <= tol_small)
+    {
+      return std::pow(2.0, nu - 1.0) * gsl_sf_gamma(nu) * std::pow(z, -nu);
+    }
+
+  if (z >= tol_large)
+    {
+      return std::sqrt(numbers::PI / (2.0 * z)) * std::exp(-z);
+    }
+
+  return gsl_sf_bessel_Knu(nu, z);
+}
 
 template <int dim>
 VariableKernelFD<dim>::VariableKernelFD(
@@ -21,11 +45,14 @@ VariableKernelFD<dim>::VariableKernelFD(
 template <int dim>
 double
 VariableKernelFD<dim>::kernel_value(const Point<dim> &px,
-                                    const Point<dim> &py) const
+                                    const Point<dim> &py,
+                                    unsigned int      user_index_x,
+                                    unsigned int      user_index_y) const
 {
-  const Tensor<1, dim> R = px - py;
-  const double         power =
-    (prm->fractional_power.value(px) + prm->fractional_power.value(py)) / 2.0;
+  const Tensor<1, dim> R     = px - py;
+  const double         power = (prm->fractional_power_value(user_index_x, px) +
+                        prm->fractional_power_value(user_index_y, py)) /
+                       2.0;
 
   const double kappa = prm->constants.kappa;
 
@@ -34,7 +61,7 @@ VariableKernelFD<dim>::kernel_value(const Point<dim> &px,
                      std::pow(numbers::PI, dim / 2) /
                      std::fabs(gsl_sf_gamma(-power));
 
-  return coe * gsl_sf_bessel_Knu(dim / 2. + power, kappa * R.norm()) /
+  return coe * besselk_modified(dim / 2. + power, kappa * R.norm()) /
          std::pow(R.norm(), dim / 2. + power);
 
   // const double coe = pow(2.0, 2 * power - 1) * gsl_sf_gamma(dim / 2 + power)
@@ -148,7 +175,10 @@ VariableFD<dim>::operator()(int ind_x, int ind_y) const
                           const double JxW_y = quad_weights[qy_index];
 
                           const double kernel_value =
-                            kernel.kernel_value(q_x, q_y);
+                            kernel.kernel_value(q_x,
+                                                q_y,
+                                                cell_x->user_index(),
+                                                cell_y->user_index());
 
                           res += kernel_value * u_x * u_y * JxW_x * JxW_y;
                         }
@@ -204,7 +234,10 @@ VariableQuadFD<dim>::operator()(
 
       if (dist_px_py != 0)
         {
-          return kernel.kernel_value(px, py);
+          return kernel.kernel_value(px,
+                                     py,
+                                     cell_x->user_index(),
+                                     cell_y->user_index());
         }
       else
         {

@@ -45,6 +45,7 @@
 
 #include <fstream>
 #include <iostream>
+#include <map>
 
 #include "FractionalVO/MGSmootherPrimitive.h"
 #include "FractionalVO/dealii_utilities.h"
@@ -94,6 +95,10 @@ MPIVariableOrder<dim>::make_grid()
                                                prm,
                                                1);
 
+  std::map<CellId, unsigned int> serial_cell_user_indices;
+  for (const auto &cell : serial_triangulation.active_cell_iterators())
+    serial_cell_user_indices.emplace(cell->id(), cell->user_index());
+
   auto grid_generator = [&](Triangulation<dim> &tria_serial) {
     tria_serial.copy_triangulation(this->serial_triangulation);
   };
@@ -134,6 +139,23 @@ MPIVariableOrder<dim>::make_grid()
     }
   triangulation.create_triangulation(construction_data);
 
+  unsigned int n_missing_user_index = 0;
+  for (auto cell : triangulation.active_cell_iterators())
+    {
+      const auto it = serial_cell_user_indices.find(cell->id());
+      if (it != serial_cell_user_indices.end())
+        cell->recursively_set_user_index(it->second);
+      else
+        ++n_missing_user_index;
+    }
+
+  const unsigned int n_missing_user_index_global =
+    Utilities::MPI::sum(n_missing_user_index, mpi_communicator);
+  if (n_missing_user_index_global > 0)
+    pcout << "Warning: Could not restore user_index for "
+          << n_missing_user_index_global << " distributed active cells."
+          << std::endl;
+
   DataOut<dim> data_out;
   data_out.attach_triangulation(triangulation);
   Vector<float> subdomain(triangulation.n_active_cells());
@@ -141,9 +163,27 @@ MPIVariableOrder<dim>::make_grid()
     subdomain(i) = triangulation.locally_owned_subdomain();
   data_out.add_data_vector(subdomain, "subdomain");
 
+  Vector<float> fractional_power_vec(triangulation.n_active_cells());
+  Vector<float> user_index_vec(triangulation.n_active_cells());
+  unsigned int  cell_idx = 0;
+  for (const auto &cell : triangulation.active_cell_iterators())
+    {
+      // Use cell center for visualization
+      fractional_power_vec(cell_idx) =
+        prm->fractional_power_value(cell->user_index(), cell->center());
+      user_index_vec(cell_idx) = cell->user_index();
+      ++cell_idx;
+    }
+  data_out.add_data_vector(fractional_power_vec,
+                           "fractional_power",
+                           DataOut<dim>::type_cell_data);
+  data_out.add_data_vector(user_index_vec,
+                           "user_index",
+                           DataOut<dim>::type_cell_data);
 
   data_out.build_patches(mapping);
   data_out.write_vtu_with_pvtu_record("./", "mpi_grid", 0, mpi_communicator);
+  pcout << "Grid written to file mpi_grid \n";
 
   timer.leave_subsection();
 }
@@ -474,7 +514,8 @@ MPIVariableOrder<dim>::assemble_system()
 
                 const double kappa = prm->constants.kappa;
                 const double power =
-                  prm->fractional_power.value(fe_values.quadrature_point(q));
+                  prm->fractional_power_value(cell->user_index(),
+                                              fe_values.quadrature_point(q));
 
                 for (unsigned int i = 0; i < n_dofs_per_cell; ++i)
                   {
@@ -592,7 +633,10 @@ MPIVariableOrder<dim>::assemble_system()
                 {
                   const double JxW = fe_v_left.JxW(q) * fe_v_right.JxW(q);
                   const double kernel_value =
-                    kernel.kernel_value(left_q_points[q], right_q_points[q]);
+                    kernel.kernel_value(left_q_points[q],
+                                        right_q_points[q],
+                                        cell_left->user_index(),
+                                        cell_right->user_index());
 
                   // contributions from the left triangle
                   for (unsigned int i = 0; i < n_dofs_per_cell; ++i)
@@ -1191,7 +1235,6 @@ MPIVariableOrder<dim>::output_results(const std::string &filename) const
                            DataOut<dim>::type_cell_data);
 
   data_out.build_patches(mapping);
-
   data_out.write_vtu_with_pvtu_record(
     "./", filename, 0, mpi_communicator, 2, 8);
   pcout << "Write distributed solution file: " << filename << "_00.pvtu"

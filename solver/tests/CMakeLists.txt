@@ -10,6 +10,7 @@ set(_tests
 	h2_variable_order_test.cc
 	mg_tools_test.cc
 	quadrature_test.cc
+	variable_kernel_test.cc
 )
 set(_source_tests 
 	${_main}

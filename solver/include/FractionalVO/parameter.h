@@ -7,6 +7,9 @@
 #include <deal.II/base/quadrature_lib.h>
 #include <deal.II/base/quadrature_selector.h>
 
+#include <memory>
+#include <vector>
+
 
 template <int dim>
 class TestParameters : public dealii::ParameterHandler
@@ -331,6 +334,31 @@ public:
 
   dealii::Functions::ParsedFunction<dim> diffusion;
   dealii::Functions::ParsedFunction<dim> fractional_power;
+  static constexpr unsigned int          max_fractional_power_user_index  = 15;
+  std::string                            fractional_power_user_index_list = "";
+  std::vector<std::shared_ptr<dealii::Functions::ParsedFunction<dim>>>
+                    fractional_power_by_user_index;
+  std::vector<bool> has_fractional_power_for_user_index;
+
+  // Return the ParsedFunction configured for this user_index, or the global
+  // fractional_power if no per-user-index function was configured.
+  const dealii::Functions::ParsedFunction<dim> &
+  get_fractional_power(unsigned int user_index) const
+  {
+    if (user_index <= max_fractional_power_user_index &&
+        has_fractional_power_for_user_index[user_index])
+      return *fractional_power_by_user_index[user_index];
+    return fractional_power;
+  }
+
+  // Convenience: evaluate get_fractional_power(user_index) at point p.
+  double
+  fractional_power_value(unsigned int              user_index,
+                         const dealii::Point<dim> &p) const
+  {
+    return get_fractional_power(user_index).value(p);
+  }
+
   dealii::Functions::ParsedFunction<dim> kappa;
   dealii::Functions::ParsedFunction<dim> fractional_power_derivative;
   dealii::Functions::ParsedFunction<dim> coefficient;

@@ -552,6 +552,9 @@ namespace dealii
               for (auto &face : cell->face_iterators())
                 face->set_manifold_id(numbers::flat_manifold_id);
             }
+
+          tria_serial.refine_global(
+            prm->triangulation_parameters.n_global_refinements);
           // Now we have to define the material id for the computational
           // purpose. The original material id will be moved to the user flags
           for (auto &cell : tria_serial.active_cell_iterators())
