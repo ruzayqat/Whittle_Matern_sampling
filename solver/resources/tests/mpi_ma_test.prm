@@ -50,13 +50,52 @@ end
 
 
 subsection Fractional Order Range Settings
-  set Max order = 0.7
-  set Min order = 0.7
+  set Max order = 0.8
+  set Min order = 0.51
 end
 
 subsection Fractional Power Function
   set Function constants  =
-  set Function expression = 0.7
+  set Function expression = 0.6
+  set Variable names      = x,y,t
+end
+
+# Enable per-region fractional power: user_index 1 = MA interior,
+# user_index 2 = MA near-sea, user_index 3 = other-states interior
+set Fractional power user_index list = 1, 2, 3, 4, 5
+
+# MA area, interior of the domain
+subsection Fractional Power Function user_index 1
+  set Function constants  =
+  set Function expression = 0.6
+  set Variable names      = x,y,t
+end
+
+# MA near sea area, interior of the domain
+subsection Fractional Power Function user_index 2
+  set Function constants  =
+  set Function expression = 0.55
+  set Variable names      = x,y,t
+end
+
+# Other states area, interior of the domain
+subsection Fractional Power Function user_index 3
+  set Function constants  =
+  set Function expression = 0.8
+  set Variable names      = x,y,t
+end
+
+# Sea area, exterior of the domain
+subsection Fractional Power Function user_index 4
+  set Function constants  =
+  set Function expression = 0.65
+  set Variable names      = x,y,t
+end
+
+# Other states area, exterior of the domain
+subsection Fractional Power Function user_index 5
+  set Function constants  =
+  set Function expression = 0.51
   set Variable names      = x,y,t
 end
 

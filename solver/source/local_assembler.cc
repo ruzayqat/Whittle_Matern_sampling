@@ -190,18 +190,20 @@ namespace FDAssembler
       {
         const auto   quad_i = scratch.fev_i.quadrature_point(qi);
         const auto   JxW_i  = scratch.fev_i.JxW(qi);
-        const double s_i    = prm->fractional_power.value(quad_i);
-        double       abs_x  = quad_i.norm();
+        const double s_i =
+          prm->fractional_power_value(cell_i->user_index(), quad_i);
+        double abs_x = quad_i.norm();
 
         for (unsigned int qj = 0; qj < n_quad_j; ++qj)
           {
-            const auto   quad_j       = scratch.fev_j.quadrature_point(qj);
-            const auto   JxW_j        = scratch.fev_j.JxW(qj);
-            const double s_j          = prm->fractional_power.value(quad_j);
-            double       abs_y        = quad_j.norm();
-            double       gamma_term   = gsl_sf_gamma((s_i + s_j) / 2.0);
-            double       bessel_order = (dim - s_i - s_j) / 2.0;
-            double       bessel_x =
+            const auto   quad_j = scratch.fev_j.quadrature_point(qj);
+            const auto   JxW_j  = scratch.fev_j.JxW(qj);
+            const double s_j =
+              prm->fractional_power_value(cell_j->user_index(), quad_j);
+            double abs_y        = quad_j.norm();
+            double gamma_term   = gsl_sf_gamma((s_i + s_j) / 2.0);
+            double bessel_order = (dim - s_i - s_j) / 2.0;
+            double bessel_x =
               gsl_sf_bessel_Knu(bessel_order,
                                 sqrt(prm->constants.kappa) * abs_x);
             double bessel_y =
@@ -362,9 +364,10 @@ namespace FDAssembler
           const Point<dim> y_q_1(xi_q[qxi][0] * (j_unit_q_1[qeta] * Bj) +
                                  cell_j->vertex(scratch.com_local_index_j));
           // Compute the fractional power
-          const double power_q_1 = (prm->fractional_power.value(x_q_1) +
-                                    prm->fractional_power.value(y_q_1)) /
-                                   2.;
+          const double power_q_1 =
+            (prm->fractional_power_value(cell_i->user_index(), x_q_1) +
+             prm->fractional_power_value(cell_j->user_index(), y_q_1)) /
+            2.;
           double abs_x        = x_q_1.norm();
           double abs_y        = y_q_1.norm();
           double gamma_term   = gsl_sf_gamma(power_q_1);
@@ -404,9 +407,10 @@ namespace FDAssembler
                                  cell_i->vertex(scratch.com_local_index_i));
           const Point<dim> y_q_2(xi_q[qxi][0] * (j_unit_q_2[qeta] * Bj) +
                                  cell_j->vertex(scratch.com_local_index_j));
-          const double     power_q_2 = (prm->fractional_power.value(x_q_2) +
-                                    prm->fractional_power.value(y_q_2)) /
-                                   2.;
+          const double     power_q_2 =
+            (prm->fractional_power_value(cell_i->user_index(), x_q_2) +
+             prm->fractional_power_value(cell_j->user_index(), y_q_2)) /
+            2.;
           abs_x        = x_q_2.norm();
           abs_y        = y_q_2.norm();
           gamma_term   = gsl_sf_gamma(power_q_2);
@@ -588,9 +592,10 @@ namespace FDAssembler
         {
           const Point<dim> x_q_1(xi_q[qxi][0] * (i_unit_q_1[qeta] * Bi) + v);
           const Point<dim> y_q_1(xi_q[qxi][0] * (j_unit_q_1[qeta] * Bj) + v);
-          const double     power_q_1 = (prm->fractional_power.value(x_q_1) +
-                                    prm->fractional_power.value(y_q_1)) /
-                                   2.;
+          const double     power_q_1 =
+            (prm->fractional_power_value(cell_i->user_index(), x_q_1) +
+             prm->fractional_power_value(cell_j->user_index(), y_q_1)) /
+            2.;
           double abs_x        = x_q_1.norm();
           double abs_y        = y_q_1.norm();
           double gamma_term   = gsl_sf_gamma(power_q_1);
@@ -625,9 +630,10 @@ namespace FDAssembler
           //----------------------------------------------------------------
           const Point<dim> x_q_2(xi_q[qxi][0] * (i_unit_q_2[qeta] * Bi) + v);
           const Point<dim> y_q_2(xi_q[qxi][0] * (j_unit_q_2[qeta] * Bj) + v);
-          const double     power_q_2 = (prm->fractional_power.value(x_q_2) +
-                                    prm->fractional_power.value(y_q_2)) /
-                                   2.;
+          const double     power_q_2 =
+            (prm->fractional_power_value(cell_i->user_index(), x_q_2) +
+             prm->fractional_power_value(cell_j->user_index(), y_q_2)) /
+            2.;
           abs_x        = x_q_2.norm();
           abs_y        = y_q_2.norm();
           gamma_term   = gsl_sf_gamma(power_q_2);
@@ -662,9 +668,10 @@ namespace FDAssembler
           //----------------------------------------------------------------
           const Point<dim> x_q_3(xi_q[qxi][0] * (i_unit_q_3[qeta] * Bi) + v);
           const Point<dim> y_q_3(xi_q[qxi][0] * (j_unit_q_3[qeta] * Bj) + v);
-          const double     power_q_3 = (prm->fractional_power.value(x_q_3) +
-                                    prm->fractional_power.value(y_q_3)) /
-                                   2.;
+          const double     power_q_3 =
+            (prm->fractional_power_value(cell_i->user_index(), x_q_3) +
+             prm->fractional_power_value(cell_j->user_index(), y_q_3)) /
+            2.;
           abs_x        = x_q_3.norm();
           abs_y        = y_q_3.norm();
           gamma_term   = gsl_sf_gamma(power_q_3);
@@ -699,9 +706,10 @@ namespace FDAssembler
           //----------------------------------------------------------------
           const Point<dim> x_q_4(xi_q[qxi][0] * (i_unit_q_4[qeta] * Bi) + v);
           const Point<dim> y_q_4(xi_q[qxi][0] * (j_unit_q_4[qeta] * Bj) + v);
-          const double     power_q_4 = (prm->fractional_power.value(x_q_4) +
-                                    prm->fractional_power.value(y_q_4)) /
-                                   2.;
+          const double     power_q_4 =
+            (prm->fractional_power_value(cell_i->user_index(), x_q_4) +
+             prm->fractional_power_value(cell_j->user_index(), y_q_4)) /
+            2.;
           abs_x        = x_q_4.norm();
           abs_y        = y_q_4.norm();
           gamma_term   = gsl_sf_gamma(power_q_4);
@@ -736,9 +744,10 @@ namespace FDAssembler
           //----------------------------------------------------------------
           const Point<dim> x_q_5(xi_q[qxi][0] * (i_unit_q_5[qeta] * Bi) + v);
           const Point<dim> y_q_5(xi_q[qxi][0] * (j_unit_q_5[qeta] * Bj) + v);
-          const double     power_q_5 = (prm->fractional_power.value(x_q_5) +
-                                    prm->fractional_power.value(y_q_5)) /
-                                   2.;
+          const double     power_q_5 =
+            (prm->fractional_power_value(cell_i->user_index(), x_q_5) +
+             prm->fractional_power_value(cell_j->user_index(), y_q_5)) /
+            2.;
           abs_x        = x_q_5.norm();
           abs_y        = y_q_5.norm();
           gamma_term   = gsl_sf_gamma(power_q_5);
@@ -882,9 +891,10 @@ namespace FDAssembler
                                  cell->vertex(0));
           const Point<dim> y_q_1(xi_q[qxi][0] * (unit_q_1_y[qeta] * B) +
                                  cell->vertex(0));
-          const double     power_q_1 = (prm->fractional_power.value(x_q_1) +
-                                    prm->fractional_power.value(y_q_1)) /
-                                   2.;
+          const double     power_q_1 =
+            (prm->fractional_power_value(cell->user_index(), x_q_1) +
+             prm->fractional_power_value(cell->user_index(), y_q_1)) /
+            2.;
           double abs_x        = x_q_1.norm();
           double abs_y        = y_q_1.norm();
           double gamma_term   = gsl_sf_gamma(power_q_1);
@@ -922,9 +932,10 @@ namespace FDAssembler
                                  cell->vertex(0));
           const Point<dim> y_q_2((xi_q[qxi][0] * unit_q_2_y[qeta]) * B +
                                  cell->vertex(0));
-          const double     power_q_2 = (prm->fractional_power.value(x_q_2) +
-                                    prm->fractional_power.value(y_q_2)) /
-                                   2.;
+          const double     power_q_2 =
+            (prm->fractional_power_value(cell->user_index(), x_q_2) +
+             prm->fractional_power_value(cell->user_index(), y_q_2)) /
+            2.;
           abs_x        = x_q_2.norm();
           abs_y        = y_q_2.norm();
           gamma_term   = gsl_sf_gamma(power_q_2);
@@ -962,9 +973,10 @@ namespace FDAssembler
                                  cell->vertex(0));
           const Point<dim> y_q_3((xi_q[qxi][0] * unit_q_3_y[qeta]) * B +
                                  cell->vertex(0));
-          const double     power_q_3 = (prm->fractional_power.value(x_q_3) +
-                                    prm->fractional_power.value(y_q_3)) /
-                                   2.;
+          const double     power_q_3 =
+            (prm->fractional_power_value(cell->user_index(), x_q_3) +
+             prm->fractional_power_value(cell->user_index(), y_q_3)) /
+            2.;
           abs_x        = x_q_3.norm();
           abs_y        = y_q_3.norm();
           gamma_term   = gsl_sf_gamma(power_q_3);
@@ -1029,7 +1041,8 @@ namespace FDAssembler
     for (unsigned int q = 0; q < quad_theta.size(); ++q)
       q_theta[q][0] = 2. * numbers::PI * quad_theta.point(q)[0];
 
-    const double power = prm->fractional_power.value(Point<dim>());
+    const double power =
+      prm->fractional_power_value(cell->user_index(), Point<dim>());
     const double kappa = prm->constants.kappa;
 
     const double coe = 0.5 * std::pow(2.0, 1. - dim / 2. + power) *

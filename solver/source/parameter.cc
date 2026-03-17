@@ -1,17 +1,53 @@
 #include "FractionalVO/parameter.h"
 
 #include <deal.II/base/path_search.h>
+#include <deal.II/base/utilities.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 
 using namespace dealii;
 
+namespace
+{
+  std::vector<unsigned int>
+  parse_user_index_list(const std::string &raw_list)
+  {
+    const auto tokens = Utilities::split_string_list(raw_list, ',');
+
+    std::vector<unsigned int> indices;
+    indices.reserve(tokens.size());
+    for (const auto &token : tokens)
+      {
+        if (token.empty())
+          continue;
+
+        try
+          {
+            indices.emplace_back(std::stoul(token));
+          }
+        catch (...)
+          {
+            throw ExcMessage(
+              "Invalid entry in Fractional power user_index list: " + token);
+          }
+      }
+
+    std::sort(indices.begin(), indices.end());
+    indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
+    return indices;
+  }
+} // namespace
+
 template <int dim>
 TestParameters<dim>::TestParameters()
   : diffusion(1)
   , fractional_power(1)
+  , fractional_power_by_user_index(max_fractional_power_user_index + 1)
+  , has_fractional_power_for_user_index(max_fractional_power_user_index + 1,
+                                        false)
   , kappa(1)
   , fractional_power_derivative(dim)
   , coefficient(1)
@@ -35,6 +71,20 @@ TestParameters<dim>::TestParameters()
   fractional_power.declare_parameters(*this, dim);
   this->leave_subsection();
 
+  for (unsigned int user_index = 0;
+       user_index <= max_fractional_power_user_index;
+       ++user_index)
+    {
+      fractional_power_by_user_index[user_index] =
+        std::make_shared<dealii::Functions::ParsedFunction<dim>>(1);
+
+      this->enter_subsection("Fractional Power Function user_index " +
+                             std::to_string(user_index));
+      fractional_power_by_user_index[user_index]->declare_parameters(*this,
+                                                                     dim);
+      this->leave_subsection();
+    }
+
   this->enter_subsection("Fractional Power Derivative Function");
   fractional_power_derivative.declare_parameters(*this, dim);
   this->leave_subsection();
@@ -52,6 +102,11 @@ TestParameters<dim>::TestParameters()
   this->leave_subsection();
 
 
+  add_parameter(
+    "Fractional power user_index list",
+    fractional_power_user_index_list,
+    "Comma-separated user_index values that define per-user-index fractional "
+    "power subsections.");
   add_parameter("deal.II verbose level", dealii_verbose_level);
 }
 
@@ -91,6 +146,31 @@ TestParameters<dim>::initialize(const std::string &inputFileName,
           this->enter_subsection("Fractional Power Function");
           fractional_power.parse_parameters(*this);
           this->leave_subsection();
+
+          std::fill(has_fractional_power_for_user_index.begin(),
+                    has_fractional_power_for_user_index.end(),
+                    false);
+          const auto user_indices =
+            parse_user_index_list(fractional_power_user_index_list);
+
+          for (const auto user_index : user_indices)
+            {
+              if (user_index > max_fractional_power_user_index)
+                {
+                  throw ExcMessage(
+                    "user_index " + std::to_string(user_index) +
+                    " in Fractional power user_index list exceeds the "
+                    "supported maximum " +
+                    std::to_string(max_fractional_power_user_index));
+                }
+
+              this->enter_subsection("Fractional Power Function user_index " +
+                                     std::to_string(user_index));
+              fractional_power_by_user_index[user_index]->parse_parameters(
+                *this);
+              this->leave_subsection();
+              has_fractional_power_for_user_index[user_index] = true;
+            }
 
           this->enter_subsection("Fractional Power Derivative Function");
           fractional_power_derivative.parse_parameters(*this);

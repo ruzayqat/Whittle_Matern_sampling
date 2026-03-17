@@ -6,8 +6,13 @@
 
 #include <h2opus.h>
 
+#include <limits>
+
 #include "FractionalVO/h2opus_wrappers.h"
 #include "FractionalVO/parameter.h"
+
+double
+besselk_modified(double nu, double z);
 
 template <int dim>
 class VariableKernelFD
@@ -16,8 +21,11 @@ public:
   VariableKernelFD(const std::shared_ptr<TestParameters<dim>> prm);
 
   double
-  kernel_value(const dealii::Point<dim> &px,
-               const dealii::Point<dim> &py) const;
+  kernel_value(
+    const dealii::Point<dim> &px,
+    const dealii::Point<dim> &py,
+    unsigned int user_index_x = std::numeric_limits<unsigned int>::max(),
+    unsigned int user_index_y = std::numeric_limits<unsigned int>::max()) const;
 
 
 private:

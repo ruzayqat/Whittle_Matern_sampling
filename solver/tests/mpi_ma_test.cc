@@ -94,5 +94,5 @@ TEST(MPIMaTest, TestProblem)
   mean_solution.compress(VectorOperation::add);
 
   solution = mean_solution;
-  problem.output_results();
+  problem.output_results("ma_field");
 }
