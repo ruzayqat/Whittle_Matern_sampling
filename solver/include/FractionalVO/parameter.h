@@ -101,6 +101,8 @@ public:
   public:
     QuadratureRules(unsigned int far_field_degree = 1)
       : far_field_degree(far_field_degree)
+      , near_field_degree_for_xi(3)
+      , near_field_degree_for_eta(3)
     {}
 
     void
@@ -111,11 +113,21 @@ public:
         prm.add_parameter("Quadrature order for far field",
                           far_field_degree,
                           "Quadrature degree for the far-field case.");
+        prm.add_parameter(
+          "Quadrature order for near field xi",
+          near_field_degree_for_xi,
+          "Quadrature degree for the near-field case in xi direction.");
+        prm.add_parameter(
+          "Quadrature order for near field eta",
+          near_field_degree_for_eta,
+          "Quadrature degree for the near-field case in eta direction.");
       }
       prm.leave_subsection();
     }
 
     unsigned int far_field_degree;
+    unsigned int near_field_degree_for_xi;
+    unsigned int near_field_degree_for_eta;
   };
 
   class HMatrixParameters
@@ -217,11 +229,15 @@ public:
     SolverParameters(unsigned int maxiter           = 10000,
                      double       abstol            = 1e-20,
                      double       reltol            = 1e-4,
-                     std::string  precondition_type = "identity")
+                     std::string  precondition_type = "identity",
+                     std::string  solver_type       = "cg",
+                     bool         print_iterations  = false)
       : maxiter(maxiter)
       , abstol(abstol)
       , reltol(reltol)
       , precondition_type(precondition_type)
+      , solver_type(solver_type)
+      , print_iterations(print_iterations)
     {}
 
     void
@@ -232,11 +248,16 @@ public:
         prm.add_parameter("Max iterations", maxiter);
         prm.add_parameter("Absolute tolerance", abstol);
         prm.add_parameter("Relevant tolerance", reltol);
+        prm.add_parameter("Solver type",
+                          solver_type,
+                          "",
+                          dealii::Patterns::Selection("cg|gmres"));
         prm.add_parameter("Precondition type",
                           precondition_type,
                           "",
                           dealii::Patterns::Selection(
                             "identity|mg|sparse|constant|jacobi|all"));
+        prm.add_parameter("Print iterations", print_iterations);
       }
       prm.leave_subsection();
     }
@@ -245,6 +266,8 @@ public:
     double       abstol;
     double       reltol;
     std::string  precondition_type;
+    std::string  solver_type;
+    bool         print_iterations;
   };
 
 

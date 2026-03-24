@@ -935,7 +935,13 @@ end
 
 subsection Quadrature Settings
   # Quadrature degree for the far-field case.
-  set Quadrature order for far field = 2 # default: 1
+  set Quadrature order for far field      = 2 # default: 1
+
+  # Quadrature degree for the near-field case in eta direction.
+  set Quadrature order for near field eta = 3
+
+  # Quadrature degree for the near-field case in xi direction.
+  set Quadrature order for near field xi  = 3
 end
 
 

@@ -569,8 +569,8 @@ MPIVariableOrder<dim>::assemble_system()
 
   std::array<unsigned int, 2 * dim> q_order;
   for (unsigned int i = 0; i < 2 * dim; ++i)
-    q_order[i] = 7;
-  q_order[0] = 3;
+    q_order[i] = prm->quadrature_rules.near_field_degree_for_eta;
+  q_order[0] = prm->quadrature_rules.near_field_degree_for_xi;
 
   const auto duffy_quad =
     SingularIntegralTools::get_duffy_quadrature_collection<dim>(
@@ -632,11 +632,36 @@ MPIVariableOrder<dim>::assemble_system()
               for (unsigned int q = 0; q < n_q_points; ++q)
                 {
                   const double JxW = fe_v_left.JxW(q) * fe_v_right.JxW(q);
+                  const double distance =
+                    left_q_points[q].distance(right_q_points[q]);
                   const double kernel_value =
                     kernel.kernel_value(left_q_points[q],
                                         right_q_points[q],
                                         cell_left->user_index(),
                                         cell_right->user_index());
+
+                  const double weighted_kernel = kernel_value * JxW;
+                  if (!std::isfinite(JxW) || !std::isfinite(kernel_value) ||
+                      !std::isfinite(weighted_kernel))
+                    {
+                      std::cout
+                        << "[near-field non-finite] rank="
+                        << Utilities::MPI::this_mpi_process(mpi_communicator)
+                        << " left_cell="
+                        << cell_left->global_active_cell_index()
+                        << " right_cell="
+                        << cell_right->global_active_cell_index()
+                        << " quad_index=" << quad_index << " q=" << q
+                        << " left_user_index=" << cell_left->user_index()
+                        << " right_user_index=" << cell_right->user_index()
+                        << " left_JxW=" << fe_v_left.JxW(q)
+                        << " right_JxW=" << fe_v_right.JxW(q) << " JxW=" << JxW
+                        << " distance=" << distance
+                        << " kernel_value=" << kernel_value << std::endl;
+                    }
+                  AssertIsFinite(JxW);
+                  AssertIsFinite(kernel_value);
+                  AssertIsFinite(weighted_kernel);
 
                   // contributions from the left triangle
                   for (unsigned int i = 0; i < n_dofs_per_cell; ++i)
@@ -1356,75 +1381,133 @@ MPIVariableOrder<dim>::solve()
 {
   timer.enter_subsection("Solve discrete system");
 
-  SolverControl solver_control(prm->solver_parameters.maxiter,
+  SolverControl     solver_control(prm->solver_parameters.maxiter,
                                prm->solver_parameters.abstol);
-  // auto          print_condition_number = [&](double condition_number) {
-  //   pcout << "  Estimated conditioner number : " << condition_number
-  //         << std::endl;
-  // };
-  SolverCG<TrilinosWrappers::MPI::Vector> solver(solver_control);
+  const std::string solver_name =
+    (prm->solver_parameters.solver_type == "gmres" ? "GMRES" : "CG");
 
-  // solver.connect_condition_number_slot(print_condition_number);
-  // solver.connect([&](const unsigned int iteration,
-  //                    const double       check_value,
-  //                    const TrilinosWrappers::MPI::Vector &) {
-  //   pcout << "CG iterate " << iteration << ": " << check_value << std::endl;
-  //   return SolverControl::success;
-  // });
+  pcout << "   solve with " << solver_name
+        << " preconditioner=" << prm->solver_parameters.precondition_type
+        << " abs_tol=" << prm->solver_parameters.abstol
+        << " max_iter=" << prm->solver_parameters.maxiter << std::endl;
 
-  if (prm->solver_parameters.precondition_type == "identity" ||
-      prm->solver_parameters.precondition_type == "all")
+  if (prm->solver_parameters.solver_type == "cg")
     {
-      solution = 0;
-      solver.solve(*this, solution, rhs, PreconditionIdentity());
+      SolverCG<TrilinosWrappers::MPI::Vector> solver(solver_control);
+
+      if (prm->solver_parameters.print_iterations)
+        solver.connect([&](const unsigned int iteration,
+                           const double       check_value,
+                           const TrilinosWrappers::MPI::Vector &) {
+          pcout << "CG iterate " << iteration << ": " << check_value
+                << std::endl;
+          return SolverControl::success;
+        });
+
+      if (prm->solver_parameters.precondition_type == "identity" ||
+          prm->solver_parameters.precondition_type == "all")
+        {
+          solution = 0;
+          solver.solve(*this, solution, rhs, PreconditionIdentity());
+        }
+      if (prm->solver_parameters.precondition_type == "sparse" ||
+          prm->solver_parameters.precondition_type == "all")
+        {
+          solution = 0;
+
+          TrilinosWrappers::SparseMatrix nf_plus_ff;
+          nf_plus_ff.copy_from(near_field_matrix);
+          nf_plus_ff.add(1.0, far_field_matrix);
+
+          PreconditionIdentity precon;
+          InverseMatrix        nf_plus_ff_inverse(nf_plus_ff, precon);
+
+          solver.solve(*this, solution, rhs, nf_plus_ff_inverse);
+        }
+      if (prm->solver_parameters.precondition_type == "constant" ||
+          prm->solver_parameters.precondition_type == "all")
+        {
+          solution = 0;
+
+          InverseSpectralFractionalLaplacian<dim> preconditioner(
+            prm, prm->constant_order_parameters.order);
+          preconditioner.initialize(*this);
+          solver.solve(*this, solution, rhs, preconditioner);
+        }
+      if (prm->solver_parameters.precondition_type == "jacobi" ||
+          prm->solver_parameters.precondition_type == "all")
+        {
+          solution = 0;
+
+          VOJacobi<MPIVariableOrder<dim>>                          jacobi;
+          typename VOJacobi<MPIVariableOrder<dim>>::AdditionalData data(
+            prm->multigrid_parameters.smoother_parameter);
+          jacobi.initialize(*this, data);
+          solver.solve(*this, solution, rhs, jacobi);
+        }
     }
-  if (prm->solver_parameters.precondition_type == "sparse" ||
-      prm->solver_parameters.precondition_type == "all")
+  else if (prm->solver_parameters.solver_type == "gmres")
     {
-      solution = 0;
+      SolverGMRES<TrilinosWrappers::MPI::Vector> solver(solver_control);
 
-      // preconditioner
-      TrilinosWrappers::SparseMatrix nf_plus_ff;
-      nf_plus_ff.copy_from(near_field_matrix);
-      nf_plus_ff.add(1.0, far_field_matrix);
+      if (prm->solver_parameters.print_iterations)
+        solver.connect([&](const unsigned int iteration,
+                           const double       check_value,
+                           const TrilinosWrappers::MPI::Vector &) {
+          pcout << "GMRES iterate " << iteration << ": " << check_value
+                << std::endl;
+          return SolverControl::success;
+        });
 
-      // TrilinosWrappers::PreconditionAMG::AdditionalData data(true,
-      //                                                        false,
-      //                                                        3,
-      //                                                        false);
-      // TrilinosWrappers::PreconditionAMG                 nf_precon;
-      // nf_precon.initialize(nf_plus_ff, data);
-      PreconditionIdentity precon;
-      InverseMatrix        nf_plus_ff_inverse(nf_plus_ff, precon);
+      if (prm->solver_parameters.precondition_type == "identity" ||
+          prm->solver_parameters.precondition_type == "all")
+        {
+          solution = 0;
+          solver.solve(*this, solution, rhs, PreconditionIdentity());
+        }
+      if (prm->solver_parameters.precondition_type == "sparse" ||
+          prm->solver_parameters.precondition_type == "all")
+        {
+          solution = 0;
 
-      solver.solve(*this, solution, rhs, nf_plus_ff_inverse);
+          TrilinosWrappers::SparseMatrix nf_plus_ff;
+          nf_plus_ff.copy_from(near_field_matrix);
+          nf_plus_ff.add(1.0, far_field_matrix);
+
+          PreconditionIdentity precon;
+          InverseMatrix        nf_plus_ff_inverse(nf_plus_ff, precon);
+
+          solver.solve(*this, solution, rhs, nf_plus_ff_inverse);
+        }
+      if (prm->solver_parameters.precondition_type == "constant" ||
+          prm->solver_parameters.precondition_type == "all")
+        {
+          solution = 0;
+
+          InverseSpectralFractionalLaplacian<dim> preconditioner(
+            prm, prm->constant_order_parameters.order);
+          preconditioner.initialize(*this);
+          solver.solve(*this, solution, rhs, preconditioner);
+        }
+      if (prm->solver_parameters.precondition_type == "jacobi" ||
+          prm->solver_parameters.precondition_type == "all")
+        {
+          solution = 0;
+
+          VOJacobi<MPIVariableOrder<dim>>                          jacobi;
+          typename VOJacobi<MPIVariableOrder<dim>>::AdditionalData data(
+            prm->multigrid_parameters.smoother_parameter);
+          jacobi.initialize(*this, data);
+          solver.solve(*this, solution, rhs, jacobi);
+        }
     }
-  if (prm->solver_parameters.precondition_type == "constant" ||
-      prm->solver_parameters.precondition_type == "all")
-    {
-      solution = 0;
+  else
+    AssertThrow(false, ExcMessage("Unsupported solver type. Use cg or gmres."));
 
-      // constant order preconditioner
-      InverseSpectralFractionalLaplacian<dim> preconditioner(
-        prm, prm->constant_order_parameters.order);
-      preconditioner.initialize(*this);
-      solver.solve(*this, solution, rhs, preconditioner);
-    }
-  if (prm->solver_parameters.precondition_type == "jacobi" ||
-      prm->solver_parameters.precondition_type == "all")
-    {
-      solution = 0;
+  pcout << "   " << solver_name << " finished at step "
+        << solver_control.last_step() << " with residual "
+        << solver_control.last_value() << std::endl;
 
-      VOJacobi<MPIVariableOrder<dim>>                          jacobi;
-      typename VOJacobi<MPIVariableOrder<dim>>::AdditionalData data(
-        prm->multigrid_parameters.smoother_parameter);
-      jacobi.initialize(*this, data);
-      solver.solve(*this, solution, rhs, jacobi);
-    }
-
-  // pcout << "SOLVE: " << solver_control.last_step()
-  //       << " CG iterations needed to obtain convergence." << std::endl;
-  // pcout << "Solution l2 norm: " << solution.l2_norm() << std::endl;
   far_field_constraints.distribute(solution);
   timer.leave_subsection();
 }
