@@ -557,28 +557,28 @@ namespace dealii
             prm->triangulation_parameters.n_global_refinements);
           // Now we have to define the material id for the computational
           // purpose. The original material id will be moved to the user flags
-          for (auto &cell : tria_serial.active_cell_iterators())
+          for (auto &cell : tria_serial.cell_iterators())
             {
               switch (cell->material_id())
                 {
                   case 1: // MA area, interior of the domain
-                    cell->recursively_set_user_index(1);
+                    cell->set_user_index(1);
                     cell->set_material_id(0);
                     break;
                   case 2: // MA near sea area, interior of the domain
-                    cell->recursively_set_user_index(2);
+                    cell->set_user_index(2);
                     cell->set_material_id(0);
                     break;
                   case 3: // Other states area, interior of the domain
-                    cell->recursively_set_user_index(3);
+                    cell->set_user_index(3);
                     cell->set_material_id(0);
                     break;
                   case 4: // Sea area, exterior of the domain
-                    cell->recursively_set_user_index(4);
+                    cell->set_user_index(4);
                     cell->set_material_id(1);
                     break;
                   case 5: // Other states area, exterior of the domain
-                    cell->recursively_set_user_index(5);
+                    cell->set_user_index(5);
                     cell->set_material_id(1);
                     break;
                   default:
