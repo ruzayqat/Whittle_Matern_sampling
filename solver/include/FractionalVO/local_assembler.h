@@ -42,6 +42,7 @@
 #include <deal.II/lac/vector.h>
 
 #include "FractionalVO/parameter.h"
+#include "FractionalVO/variable_kernel.h"
 
 namespace FDAssembler
 {
@@ -268,5 +269,13 @@ namespace FDAssembler
   complement_cells_assembler(
     const typename dealii::DoFHandler<dim>::active_cell_iterator &cell,
     ComplementAssemblingScratchData<dim>                         &scratch,
+    PerTaskData<dim>                                             &task);
+
+  template <int dim>
+  void
+  kernel_depended_identical_patch_assembler(
+    const DesingularizedVariableKernel<dim>                      &kernel,
+    const typename dealii::DoFHandler<dim>::active_cell_iterator &cell,
+    CellAssemblingScratchData<dim>                               &scratch,
     PerTaskData<dim>                                             &task);
 } // namespace FDAssembler

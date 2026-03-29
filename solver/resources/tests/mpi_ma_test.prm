@@ -7,7 +7,9 @@ subsection CG Solver Settings
   set Absolute tolerance = 1e-10
   set Max iterations     = 10000
   set Relevant tolerance = 0.0001
-  set Precondition type  = identity
+  set Solver type        = gmres
+  set Precondition type  = sparse
+  set Print iterations   = true
 end
 
 subsection Constants
@@ -50,8 +52,8 @@ end
 
 
 subsection Fractional Order Range Settings
-  set Max order = 0.8
-  set Min order = 0.51
+  set Max order = 0.99
+  set Min order = 0.55
 end
 
 subsection Fractional Power Function
@@ -67,35 +69,35 @@ set Fractional power user_index list = 1, 2, 3, 4, 5
 # MA area, interior of the domain
 subsection Fractional Power Function user_index 1
   set Function constants  =
-  set Function expression = 0.6
+  set Function expression = 0.55
   set Variable names      = x,y,t
 end
 
 # MA near sea area, interior of the domain
 subsection Fractional Power Function user_index 2
   set Function constants  =
-  set Function expression = 0.55
+  set Function expression = 0.99
   set Variable names      = x,y,t
 end
 
 # Other states area, interior of the domain
 subsection Fractional Power Function user_index 3
   set Function constants  =
-  set Function expression = 0.8
+  set Function expression = 0.7
   set Variable names      = x,y,t
 end
 
 # Sea area, exterior of the domain
 subsection Fractional Power Function user_index 4
   set Function constants  =
-  set Function expression = 0.65
+  set Function expression = 0.99
   set Variable names      = x,y,t
 end
 
 # Other states area, exterior of the domain
 subsection Fractional Power Function user_index 5
   set Function constants  =
-  set Function expression = 0.51
+  set Function expression = 0.6
   set Variable names      = x,y,t
 end
 
@@ -109,12 +111,14 @@ end
 
 subsection Quadrature Settings
   set Quadrature order for far field = 1
+  set Quadrature order for near field xi = 3
+  set Quadrature order for near field eta = 7
 end
 
 
 subsection Triangulation settings
   set Boundary mapping degree      = 1
-  set Number of global refinements = 2
+  set Number of global refinements = 1
   set Domain type                  = vtk
   set Domain mesh file             = /Users/wenyulei/Documents/Collaborators/George-Turkiyyah/Whittle_Matern_sampling/solver/resources/gmsh/ma_domain.vtk
   set Nonlocal boundary condition  = false

@@ -13,6 +13,31 @@
 
 using namespace dealii;
 
+namespace
+{
+  template <int dim>
+  double
+  average_power(const std::shared_ptr<TestParameters<dim>> &prm,
+                const Point<dim>                           &px,
+                const Point<dim>                           &py,
+                unsigned int                                user_index_x,
+                unsigned int                                user_index_y)
+  {
+    return (prm->fractional_power_value(user_index_x, px) +
+            prm->fractional_power_value(user_index_y, py)) /
+           2.0;
+  }
+
+  template <int dim>
+  double
+  kernel_prefactor(const double power, const double kappa)
+  {
+    return 0.5 * std::pow(2.0, 1. - dim / 2. + power) *
+           std::pow(kappa, dim / 2. + power) / std::pow(numbers::PI, dim / 2.) /
+           std::fabs(gsl_sf_gamma(-power));
+  }
+} // namespace
+
 double
 besselk_modified(double nu, double z)
 {
@@ -49,17 +74,11 @@ VariableKernelFD<dim>::kernel_value(const Point<dim> &px,
                                     unsigned int      user_index_x,
                                     unsigned int      user_index_y) const
 {
-  const Tensor<1, dim> R     = px - py;
-  const double         power = (prm->fractional_power_value(user_index_x, px) +
-                        prm->fractional_power_value(user_index_y, py)) /
-                       2.0;
+  const Tensor<1, dim> R = px - py;
+  const double power = average_power(prm, px, py, user_index_x, user_index_y);
 
   const double kappa = prm->constants.kappa;
-
-  const double coe = 0.5 * std::pow(2.0, 1. - dim / 2. + power) *
-                     std::pow(kappa, dim / 2 + power) /
-                     std::pow(numbers::PI, dim / 2) /
-                     std::fabs(gsl_sf_gamma(-power));
+  const double coe   = kernel_prefactor<dim>(power, kappa);
 
   return coe * besselk_modified(dim / 2. + power, kappa * R.norm()) /
          std::pow(R.norm(), dim / 2. + power);
@@ -69,6 +88,46 @@ VariableKernelFD<dim>::kernel_value(const Point<dim> &px,
   //                    pow(numbers::PI, dim / 2) /
   //                    std::fabs(gsl_sf_gamma(-power));
   // return coe / std::pow(R.norm(), dim + 2 * power);
+}
+
+
+template <int dim>
+DesingularizedVariableKernel<dim>::DesingularizedVariableKernel(
+  const std::shared_ptr<TestParameters<dim>> prm)
+  : prm(prm)
+{}
+
+
+template <int dim>
+double
+DesingularizedVariableKernel<dim>::kernel_value(const Point<dim> &px,
+                                                const Point<dim> &py,
+                                                unsigned int      user_index_x,
+                                                unsigned int user_index_y) const
+{
+  constexpr double tol_small = 1e-4;
+
+  const Tensor<1, dim> R        = px - py;
+  const double         distance = R.norm();
+  const double power = average_power(prm, px, py, user_index_x, user_index_y);
+  const double kappa = prm->constants.kappa;
+  const double nu    = dim / 2. + power;
+  const double coe   = kernel_prefactor<dim>(power, kappa);
+
+  if (distance == 0.0)
+    {
+      return coe * std::pow(2.0, nu - 1.0) * gsl_sf_gamma(nu) *
+             std::pow(kappa, -nu);
+    }
+
+  const double z = kappa * distance;
+  if (z <= tol_small)
+    {
+      return coe * std::pow(2.0, nu - 1.0) * gsl_sf_gamma(nu) *
+             std::pow(kappa, -nu);
+    }
+
+  return coe * besselk_modified(nu, z) * std::pow(distance, nu);
 }
 
 
@@ -251,6 +310,8 @@ VariableQuadFD<dim>::operator()(
 
 template class VariableKernelFD<2>;
 template class VariableKernelFD<3>;
+template class DesingularizedVariableKernel<2>;
+template class DesingularizedVariableKernel<3>;
 template class VariableFD<2>;
 template class VariableFD<3>;
 template class VariableQuadFD<2>;
