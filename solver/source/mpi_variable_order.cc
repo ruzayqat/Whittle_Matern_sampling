@@ -449,7 +449,11 @@ MPIVariableOrder<dim>::near_field_assemble_system_one_cell(
     }
   else if (shared_vertices.size() == 3)
     {
-      FDAssembler::cell_shared_cells_assembler(cell_i, scratch, task);
+      DesingularizedVariableKernel<dim> kernel(prm);
+      FDAssembler::kernel_depended_identical_patch_assembler<dim>(kernel,
+                                                                  cell_i,
+                                                                  scratch,
+                                                                  task);
     }
   else
     {
@@ -588,6 +592,8 @@ MPIVariableOrder<dim>::assemble_system()
                                   duffy_quad.second,
                                   update_values | update_quadrature_points |
                                     update_JxW_values);
+  const UpdateFlags          update_flags =
+    update_values | update_quadrature_points | update_JxW_values;
   for (auto cell_left : dof_handler.active_cell_iterators())
     if (cell_left->is_locally_owned() && cell_left->material_id() != 1)
       {
@@ -606,6 +612,25 @@ MPIVariableOrder<dim>::assemble_system()
         for (const auto &cell_right : level_one_patch_iterators)
           if (cell_right->material_id() != 1)
             {
+              const auto shared_vertices =
+                GridTools::get_shared_vertices<dim>(cell_left, cell_right);
+              if (shared_vertices.size() == 3)
+                {
+                  FDAssembler::CellAssemblingScratchData<dim> scratch(
+                    prm,
+                    mapping,
+                    fe,
+                    quadrature_formula,
+                    update_flags,
+                    cell_left);
+                  FDAssembler::PerTaskData<dim> task(6);
+                  near_field_assemble_system_one_cell(cell_right,
+                                                      scratch,
+                                                      task);
+                  near_field_copy_local_to_global(task);
+                  continue;
+                }
+
               cell_right->get_dof_indices(local_dofs_right);
               const unsigned int quad_index =
                 SingularIntegralTools::get_quadrature_collection_index<dim>(

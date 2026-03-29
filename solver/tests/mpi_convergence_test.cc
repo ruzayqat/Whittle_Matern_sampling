@@ -1,7 +1,10 @@
+#include <deal.II/base/convergence_table.h>
+
 #include <deal.II/grid/grid_in.h>
 #include <deal.II/grid/grid_out.h>
 
 #include <deal.II/numerics/data_out.h>
+#include <deal.II/numerics/vector_tools.h>
 
 #include <gsl/gsl_sf_bessel.h>
 #include <gsl/gsl_sf_gamma.h>
@@ -107,21 +110,15 @@ TEST(MPIConvergenceTest, TestKappaZero)
   auto               prm = std::make_shared<TestParameters<dim>>();
 
   prm->initialize(RESOURCE_DIR "/tests/mpi_kappa_zero_test.prm",
-                  RESOURCE_DIR "/tests/used_mpi_kappa_zero_test.prm.prm");
-
-  MPIVariableOrder<dim> problem(prm);
-
-  problem.make_grid();
-  problem.setup_system();
-  problem.compute_rhs();
-  problem.assemble_system();
-  problem.assemble_complement();
-  problem.solve();
-  problem.output_results();
+                  RESOURCE_DIR "/tests/used_mpi_kappa_zero_test.prm");
 
   const double power = prm->fractional_power.value(Point<2>());
   const double coe =
     pow(2, -2. * power) / (std::tgamma(1 + power) * std::tgamma(1 + power));
+  const double       expected_rate = std::min(power + 0.5, 1.0);
+  const double       rate_tol      = 0.15;
+  const unsigned int n_levels      = 3;
+
   std::function<double(const Point<2> &)> test_sol_function =
     [&coe, &power](const Point<2> &p) {
       if (p.norm() < 1)
@@ -130,7 +127,78 @@ TEST(MPIConvergenceTest, TestKappaZero)
         return 0.;
     };
 
-  problem.compute_error(test_sol_function);
+  auto compute_l2_error = [&](MPIVariableOrder<dim> &problem) {
+    TrilinosWrappers::MPI::Vector locally_relevant_solution(
+      problem.get_locally_owned_dofs(),
+      problem.get_locally_relevant_dofs(),
+      MPI_COMM_WORLD);
+    locally_relevant_solution = problem.get_solution();
+
+    auto sol_function = std::make_shared<ScalarFunctionFromFunctionObject<dim>>(
+      test_sol_function);
+    Vector<float> difference_per_cell_l2(
+      problem.get_triangulation().n_active_cells());
+    VectorTools::integrate_difference(problem.get_fe_mapping(),
+                                      problem.get_dof_handler(),
+                                      locally_relevant_solution,
+                                      *sol_function,
+                                      difference_per_cell_l2,
+                                      QWitherdenVincentSimplex<dim>(2),
+                                      VectorTools::L2_norm);
+    return VectorTools::compute_global_error(problem.get_triangulation(),
+                                             difference_per_cell_l2,
+                                             VectorTools::L2_norm);
+  };
+
+  ConvergenceTable      table;
+  std::vector<double>   l2_errors;
+  std::vector<unsigned> dofs;
+
+  const unsigned int base_ref =
+    prm->triangulation_parameters.n_global_refinements;
+  for (unsigned int level = 0; level < n_levels; ++level)
+    {
+      prm->triangulation_parameters.n_global_refinements = base_ref + level;
+
+      MPIVariableOrder<dim> problem(prm);
+      problem.make_grid();
+      problem.setup_system();
+      problem.compute_rhs();
+      problem.assemble_system();
+      problem.assemble_complement();
+      problem.solve();
+
+      const double l2_error = compute_l2_error(problem);
+      l2_errors.push_back(l2_error);
+      dofs.push_back(problem.get_n_global_dofs());
+
+      table.add_value("level", level);
+      table.add_value("dofs", dofs.back());
+      table.add_value("l2_error", l2_error);
+
+      if (level + 1 == n_levels)
+        problem.output_results();
+    }
+
+  prm->triangulation_parameters.n_global_refinements = base_ref;
+
+  table.evaluate_convergence_rates("l2_error",
+                                   ConvergenceTable::reduction_rate_log2);
+  table.set_precision("l2_error", 6);
+  table.set_scientific("l2_error", true);
+
+  if (Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0)
+    table.write_text(std::cout);
+
+  ASSERT_GE(l2_errors.size(), 2u);
+  const double observed_rate =
+    std::log(l2_errors[l2_errors.size() - 2] / l2_errors.back()) /
+    std::log(2.0);
+
+  EXPECT_GE(observed_rate, expected_rate - rate_tol)
+    << "Expected convergence rate >= " << (expected_rate - rate_tol)
+    << " (expected min(s+1/2,1)=" << expected_rate << ")"
+    << ", observed " << observed_rate;
 
   // problem.get_timer().print_summary();
 }

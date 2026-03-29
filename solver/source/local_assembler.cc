@@ -8,6 +8,7 @@
 #include "FractionalVO/local_assembler.h"
 
 #include "FractionalVO/be_integration.h"
+#include "FractionalVO/variable_kernel.h"
 // for computing Gamma and modified Bessel function of second type
 #include <gsl/gsl_sf_bessel.h>
 #include <gsl/gsl_sf_gamma.h>
@@ -882,7 +883,6 @@ namespace FDAssembler
     compute_be_quad_point(unit_q_2_y, cell_q_2_y, cell, 0);
     compute_be_quad_point(unit_q_3_y, cell_q_3_y, cell, 0);
 
-    const double pi2 = pow(M_PI, dim / 2.);
     for (unsigned int qxi = 0; qxi < quad_xi.size(); ++qxi)
       for (unsigned int qeta = 0; qeta < quad_eta.size(); ++qeta)
         {
@@ -891,25 +891,12 @@ namespace FDAssembler
                                  cell->vertex(0));
           const Point<dim> y_q_1(xi_q[qxi][0] * (unit_q_1_y[qeta] * B) +
                                  cell->vertex(0));
-          const double     power_q_1 =
-            (prm->fractional_power_value(cell->user_index(), x_q_1) +
-             prm->fractional_power_value(cell->user_index(), y_q_1)) /
-            2.;
-          double abs_x        = x_q_1.norm();
-          double abs_y        = y_q_1.norm();
-          double gamma_term   = gsl_sf_gamma(power_q_1);
-          double bessel_order = dim / 2.0 - power_q_1;
-          double bessel_x =
-            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
-          double bessel_y =
-            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
-          double term = pow(2.0, 1. - (dim / 2.0 + power_q_1));
-
-          double w_i =
-            term / (pi2 * gamma_term) * pow(abs_y, 2.0 * power_q_1) * bessel_y;
-          double w_j =
-            term / (pi2 * gamma_term) * pow(abs_x, 2.0 * power_q_1) * bessel_x;
-          const double coe1 = sqrt(w_i * w_j);
+          const double     power_q_1 = (prm->fractional_power.value(x_q_1) +
+                                    prm->fractional_power.value(y_q_1)) /
+                                   2.;
+          const double coe1 =
+            prm->coefficient.value(x_q_1) *
+            sqrt(prm->diffusion.value(x_q_1) * prm->diffusion.value(y_q_1));
 
           std::vector<double> psi_q_1(be1.n());
           const double        jacobian_q_1 = be1.evaluate(eta_q[qeta], psi_q_1);
@@ -919,7 +906,7 @@ namespace FDAssembler
              pow(xi_q[qxi][0], (s_max - power_q_1) / (2 - s_max)) *
              pow(eta_q[qeta][0], 2. - 2. * power_q_1) *
              pow(eta_q[qeta][1], (s_max - power_q_1) / (1 - s_max))) /
-            pow((unit_q_1[qeta] * B).norm(), dim + 2. * power_q_1);
+            pow((unit_q_1[qeta] * B).norm(), 2. + 2. * power_q_1);
 
           for (unsigned int k = 0; k < be1.n(); ++k)
             for (unsigned int l = 0; l < be1.n(); ++l)
@@ -932,26 +919,12 @@ namespace FDAssembler
                                  cell->vertex(0));
           const Point<dim> y_q_2((xi_q[qxi][0] * unit_q_2_y[qeta]) * B +
                                  cell->vertex(0));
-          const double     power_q_2 =
-            (prm->fractional_power_value(cell->user_index(), x_q_2) +
-             prm->fractional_power_value(cell->user_index(), y_q_2)) /
-            2.;
-          abs_x        = x_q_2.norm();
-          abs_y        = y_q_2.norm();
-          gamma_term   = gsl_sf_gamma(power_q_2);
-          bessel_order = dim / 2.0 - power_q_2;
-          bessel_x =
-            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
-          bessel_y =
-            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
-          term = pow(2.0, 1. - (dim / 2.0 + power_q_2));
-
-          w_i =
-            term / (pi2 * gamma_term) * pow(abs_y, 2.0 * power_q_2) * bessel_y;
-          w_j =
-            term / (pi2 * gamma_term) * pow(abs_x, 2.0 * power_q_2) * bessel_x;
-          const double coe2 = sqrt(w_i * w_j);
-
+          const double     power_q_2 = (prm->fractional_power.value(x_q_2) +
+                                    prm->fractional_power.value(y_q_2)) /
+                                   2.;
+          const double coe2 =
+            prm->coefficient.value(x_q_2) *
+            sqrt(prm->diffusion.value(x_q_2) * prm->diffusion.value(y_q_2));
 
           std::vector<double> psi_q_2(be2.n());
           const double        jacobian_q_2 = be2.evaluate(eta_q[qeta], psi_q_2);
@@ -973,25 +946,12 @@ namespace FDAssembler
                                  cell->vertex(0));
           const Point<dim> y_q_3((xi_q[qxi][0] * unit_q_3_y[qeta]) * B +
                                  cell->vertex(0));
-          const double     power_q_3 =
-            (prm->fractional_power_value(cell->user_index(), x_q_3) +
-             prm->fractional_power_value(cell->user_index(), y_q_3)) /
-            2.;
-          abs_x        = x_q_3.norm();
-          abs_y        = y_q_3.norm();
-          gamma_term   = gsl_sf_gamma(power_q_3);
-          bessel_order = dim / 2.0 - power_q_3;
-          bessel_x =
-            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_x);
-          bessel_y =
-            gsl_sf_bessel_Knu(bessel_order, sqrt(prm->constants.kappa) * abs_y);
-          term = pow(2.0, 1. - (dim / 2.0 + power_q_3));
-
-          w_i =
-            term / (pi2 * gamma_term) * pow(abs_y, 2.0 * power_q_3) * bessel_y;
-          w_j =
-            term / (pi2 * gamma_term) * pow(abs_x, 2.0 * power_q_3) * bessel_x;
-          const double coe3 = sqrt(w_i * w_j);
+          const double     power_q_3 = (prm->fractional_power.value(x_q_3) +
+                                    prm->fractional_power.value(y_q_3)) /
+                                   2.;
+          const double coe3 =
+            prm->coefficient.value(x_q_3) *
+            sqrt(prm->diffusion.value(x_q_3) * prm->diffusion.value(y_q_3));
 
           std::vector<double> psi_q_3(be3.n());
           const double        jacobian_q_3 = be3.evaluate(eta_q[qeta], psi_q_3);
@@ -1083,6 +1043,194 @@ namespace FDAssembler
       }
   }
 
+  template <int dim>
+  void
+  kernel_depended_identical_patch_assembler(
+    const DesingularizedVariableKernel<dim>                      &kernel,
+    const typename dealii::DoFHandler<dim>::active_cell_iterator &cell,
+    CellAssemblingScratchData<dim>                               &scratch,
+    PerTaskData<dim>                                             &task)
+  {
+    auto         prm   = scratch.prm;
+    const double s_max = prm->fractional_order_parameters.max_order;
+    // const double s_min = prm->fractional_order_parameters.min_order;
+
+    // initialize the task data including the DoF index for each vertex.
+    task.local_matrix = 0;
+    task.dof_indices.resize(3);
+    task.active_dof_indices.resize(3);
+
+    const auto user_index = cell->user_index();
+
+    if (cell->material_id() == 1)
+      return;
+
+    // const double powers = prm->fractional_power.value(cell->center());
+
+    const unsigned int dofs_per_cell = dim + 1;
+    const double       area          = cell->measure();
+    const double       det =
+      4 * area * area / ((4. - 2. * s_max) * (2. - 2. * s_max));
+
+    std::vector<types::global_dof_index> local_dofs(dofs_per_cell);
+
+    AssertDimension(task.dof_indices.size(), 3);
+    cell->get_dof_indices(task.dof_indices);
+    // for (unsigned int i = 0; i < 3; ++i)
+    //   task.active_dof_indices[i] = active_dof_index[task.dof_indices[i]];
+
+    // Compute the transformed integral in three sub-regions.
+    QGauss<3> quad_eta(prm->quadrature_rules.near_field_degree_for_eta);
+    QGauss<1> quad_xi(prm->quadrature_rules.near_field_degree_for_xi);
+
+    // points for \eta
+    std::vector<Point<2>> unit_q_1(quad_eta.size());
+    std::vector<Point<2>> unit_q_2(quad_eta.size());
+    std::vector<Point<2>> unit_q_3(quad_eta.size());
+
+    // (1,\eta) --> reference points for cell_i
+    std::vector<Point<2>> unit_q_1_x(quad_eta.size());
+    std::vector<Point<2>> unit_q_2_x(quad_eta.size());
+    std::vector<Point<2>> unit_q_3_x(quad_eta.size());
+
+    // (1,\eta) --> reference points for cell_j
+    std::vector<Point<2>> unit_q_1_y(quad_eta.size());
+    std::vector<Point<2>> unit_q_2_y(quad_eta.size());
+    std::vector<Point<2>> unit_q_3_y(quad_eta.size());
+
+    // reference points for cell_i -> cell_i points
+    std::vector<Point<2>> cell_q_1_x(quad_eta.size());
+    std::vector<Point<2>> cell_q_2_x(quad_eta.size());
+    std::vector<Point<2>> cell_q_3_x(quad_eta.size());
+
+    // reference points for cell_j -> cell_j points
+    std::vector<Point<2>> cell_q_1_y(quad_eta.size());
+    std::vector<Point<2>> cell_q_2_y(quad_eta.size());
+    std::vector<Point<2>> cell_q_3_y(quad_eta.size());
+
+    BE_Cell1 be1;
+    BE_Cell2 be2;
+    BE_Cell3 be3;
+
+    const auto xi_q  = quad_xi.get_points();
+    const auto eta_q = quad_eta.get_points();
+
+    for (unsigned int q = 0; q < quad_eta.size(); ++q)
+      {
+        unit_q_1[q] = be1.get_point(eta_q[q]);
+        unit_q_2[q] = be2.get_point(eta_q[q]);
+        unit_q_3[q] = be3.get_point(eta_q[q]);
+
+        const auto unit_1_pair_x = be1.get_pair_x(eta_q[q]);
+        const auto unit_2_pair_x = be2.get_pair_x(eta_q[q]);
+        const auto unit_3_pair_x = be3.get_pair_x(eta_q[q]);
+
+        unit_q_1_x[q] = unit_1_pair_x.first;
+        unit_q_2_x[q] = unit_2_pair_x.first;
+        unit_q_3_x[q] = unit_3_pair_x.first;
+
+        const auto unit_1_pair_y = be1.get_pair_y(eta_q[q]);
+        const auto unit_2_pair_y = be2.get_pair_y(eta_q[q]);
+        const auto unit_3_pair_y = be3.get_pair_y(eta_q[q]);
+
+        unit_q_1_y[q] = unit_1_pair_y.first;
+        unit_q_2_y[q] = unit_2_pair_y.first;
+        unit_q_3_y[q] = unit_3_pair_y.first;
+      }
+
+    auto B = compute_be_quad_point(unit_q_1_x, cell_q_1_x, cell, 0);
+    compute_be_quad_point(unit_q_2_x, cell_q_2_x, cell, 0);
+    compute_be_quad_point(unit_q_3_x, cell_q_3_x, cell, 0);
+
+    compute_be_quad_point(unit_q_1_y, cell_q_1_y, cell, 0);
+    compute_be_quad_point(unit_q_2_y, cell_q_2_y, cell, 0);
+    compute_be_quad_point(unit_q_3_y, cell_q_3_y, cell, 0);
+
+    for (unsigned int qxi = 0; qxi < quad_xi.size(); ++qxi)
+      for (unsigned int qeta = 0; qeta < quad_eta.size(); ++qeta)
+        {
+          // quadrature points in cell_i and cell_j
+          const Point<dim> x_q_1(xi_q[qxi][0] * (unit_q_1_x[qeta] * B) +
+                                 cell->vertex(0));
+          const Point<dim> y_q_1(xi_q[qxi][0] * (unit_q_1_y[qeta] * B) +
+                                 cell->vertex(0));
+          const double     power_q_1 = (prm->fractional_power.value(x_q_1) +
+                                    prm->fractional_power.value(y_q_1)) /
+                                   2.;
+          const double coe1 =
+            kernel.kernel_value(x_q_1, y_q_1, user_index, user_index);
+
+          std::vector<double> psi_q_1(be1.n());
+          const double        jacobian_q_1 = be1.evaluate(eta_q[qeta], psi_q_1);
+
+          const double kernel1 =
+            (coe1 * jacobian_q_1 *
+             pow(xi_q[qxi][0], (s_max - power_q_1) / (2 - s_max)) *
+             pow(eta_q[qeta][0], 2. - 2. * power_q_1) *
+             pow(eta_q[qeta][1], (s_max - power_q_1) / (1 - s_max))) /
+            pow((unit_q_1[qeta] * B).norm(), 2. + 2. * power_q_1);
+
+          for (unsigned int k = 0; k < be1.n(); ++k)
+            for (unsigned int l = 0; l < be1.n(); ++l)
+              task.local_matrix(k, l) += kernel1 * psi_q_1[k] * psi_q_1[l] *
+                                         quad_xi.weight(qxi) *
+                                         quad_eta.weight(qeta) * det;
+
+          // ----------------------------------------------------------------
+          const Point<dim> x_q_2((xi_q[qxi][0] * unit_q_2_x[qeta]) * B +
+                                 cell->vertex(0));
+          const Point<dim> y_q_2((xi_q[qxi][0] * unit_q_2_y[qeta]) * B +
+                                 cell->vertex(0));
+          const double     power_q_2 = (prm->fractional_power.value(x_q_2) +
+                                    prm->fractional_power.value(y_q_2)) /
+                                   2.;
+          const double coe2 =
+            kernel.kernel_value(x_q_2, y_q_2, user_index, user_index);
+
+          std::vector<double> psi_q_2(be2.n());
+          const double        jacobian_q_2 = be2.evaluate(eta_q[qeta], psi_q_2);
+
+          const double kernel2 =
+            (coe2 * jacobian_q_2 *
+             pow(xi_q[qxi][0], (s_max - power_q_2) / (2 - s_max)) *
+             pow(eta_q[qeta][0], 2. - 2. * power_q_2) *
+             pow(eta_q[qeta][1], (s_max - power_q_2) / (1 - s_max))) /
+            pow((unit_q_2[qeta] * B).norm(), 2. + 2. * power_q_2);
+
+          for (unsigned int k = 0; k < be2.n(); ++k)
+            for (unsigned int l = 0; l < be2.n(); ++l)
+              task.local_matrix(k, l) += kernel2 * psi_q_2[k] * psi_q_2[l] *
+                                         quad_xi.weight(qxi) *
+                                         quad_eta.weight(qeta) * det;
+          //----------------------------------------------------------------
+          const Point<dim> x_q_3((xi_q[qxi][0] * unit_q_3_x[qeta]) * B +
+                                 cell->vertex(0));
+          const Point<dim> y_q_3((xi_q[qxi][0] * unit_q_3_y[qeta]) * B +
+                                 cell->vertex(0));
+          const double     power_q_3 = (prm->fractional_power.value(x_q_3) +
+                                    prm->fractional_power.value(y_q_3)) /
+                                   2.;
+          const double coe3 =
+            kernel.kernel_value(x_q_3, y_q_3, user_index, user_index);
+
+          std::vector<double> psi_q_3(be3.n());
+          const double        jacobian_q_3 = be3.evaluate(eta_q[qeta], psi_q_3);
+
+          const double kernel3 =
+            (coe3 * jacobian_q_3 *
+             pow(xi_q[qxi][0], (s_max - power_q_3) / (2 - s_max)) *
+             pow(eta_q[qeta][0], 2. - 2. * power_q_3) *
+             pow(eta_q[qeta][1], (s_max - power_q_3) / (1 - s_max))) /
+            pow((unit_q_3[qeta] * B).norm(), 2. + 2. * power_q_3);
+
+          for (unsigned int k = 0; k < be3.n(); ++k)
+            for (unsigned int l = 0; l < be3.n(); ++l)
+              task.local_matrix(k, l) += kernel3 * psi_q_3[k] * psi_q_3[l] *
+                                         quad_xi.weight(qxi) *
+                                         quad_eta.weight(qeta) * det;
+        }
+  }
+
   template void
   disjoint_cells_assembler(
     const typename dealii::DoFHandler<2>::active_cell_iterator &,
@@ -1114,5 +1262,12 @@ namespace FDAssembler
   complement_cells_assembler(
     const typename dealii::DoFHandler<2>::active_cell_iterator &,
     ComplementAssemblingScratchData<2> &,
+    PerTaskData<2> &);
+
+  template void
+  kernel_depended_identical_patch_assembler(
+    const DesingularizedVariableKernel<2> &,
+    const typename dealii::DoFHandler<2>::active_cell_iterator &,
+    CellAssemblingScratchData<2> &,
     PerTaskData<2> &);
 } // namespace FDAssembler

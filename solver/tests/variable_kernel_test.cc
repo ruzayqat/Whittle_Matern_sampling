@@ -70,6 +70,14 @@ namespace
   {
     return 1.0;
   }
+
+  double
+  desingularized_limit_2d(const double power, const double kappa)
+  {
+    const double nu = 1.0 + power;
+    return coefficient_2d(power, kappa) * std::pow(2.0, nu - 1.0) *
+           gsl_sf_gamma(nu) * std::pow(kappa, -nu);
+  }
 } // namespace
 
 TEST(VariableKernelBesselTest, SmallArgumentMatchesAsymptotic)
@@ -142,6 +150,79 @@ TEST(VariableKernelValueTest, SmallDistanceMatchesAsymptoticKernel)
 
   ASSERT_TRUE(std::isfinite(value));
   EXPECT_NEAR(value, expected, std::abs(expected) * 1e-10);
+}
+
+TEST(DesingularizedVariableKernelValueTest, CoincidentPointMatchesFiniteLimit)
+{
+  constexpr unsigned int dim   = 2;
+  constexpr double       power = 0.99;
+  auto                   prm   = make_constant_power_parameters<dim>(power);
+  DesingularizedVariableKernel<dim> kernel(prm);
+
+  Point<dim>   px;
+  const double expected = desingularized_limit_2d(power, prm->constants.kappa);
+  const double value    = kernel.kernel_value(px, px);
+
+  ASSERT_TRUE(std::isfinite(value));
+  EXPECT_GT(value, 0.0);
+  EXPECT_NEAR(value, expected, std::abs(expected) * 1e-12);
+}
+
+TEST(DesingularizedVariableKernelValueTest,
+     MatchesSingularKernelTimesRegularizingPower)
+{
+  constexpr unsigned int      dim       = 2;
+  constexpr double            power     = 0.7;
+  const std::array<double, 4> distances = {1e-3, 1e-2, 1e-1, 5e-1};
+
+  auto                  prm = make_constant_power_parameters<dim>(power);
+  VariableKernelFD<dim> singular_kernel(prm);
+  DesingularizedVariableKernel<dim> desingularized_kernel(prm);
+
+  Point<dim> px;
+  for (const double r : distances)
+    {
+      Point<dim> py;
+      py[0] = r;
+
+      const double singular_value = singular_kernel.kernel_value(px, py);
+      const double scaled_value =
+        singular_value * std::pow(r, dim + 2.0 * power);
+      const double desingularized_value =
+        desingularized_kernel.kernel_value(px, py);
+
+      ASSERT_TRUE(std::isfinite(singular_value)) << "r=" << r;
+      ASSERT_TRUE(std::isfinite(desingularized_value)) << "r=" << r;
+      EXPECT_NEAR(desingularized_value,
+                  scaled_value,
+                  std::abs(scaled_value) * 1e-12)
+        << "r=" << r;
+    }
+}
+
+TEST(DesingularizedVariableKernelValueTest, SmallDistanceRemainsFinite)
+{
+  constexpr unsigned int      dim       = 2;
+  constexpr double            power     = 0.99;
+  const std::array<double, 4> distances = {1e-12, 1e-10, 1e-8, 1e-6};
+
+  auto prm = make_constant_power_parameters<dim>(power);
+  DesingularizedVariableKernel<dim> kernel(prm);
+  const double                      expected_limit =
+    desingularized_limit_2d(power, prm->constants.kappa);
+
+  Point<dim> px;
+  for (const double r : distances)
+    {
+      Point<dim> py;
+      py[0] = r;
+
+      const double value = kernel.kernel_value(px, py);
+      ASSERT_TRUE(std::isfinite(value)) << "r=" << r;
+      EXPECT_GT(value, 0.0) << "r=" << r;
+      EXPECT_NEAR(value, expected_limit, std::abs(expected_limit) * 1e-10)
+        << "r=" << r;
+    }
 }
 
 TEST(VariableKernelBoundaryPowerTest, CoefficientStaysFiniteNearBounds)

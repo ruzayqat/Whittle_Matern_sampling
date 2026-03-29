@@ -33,6 +33,24 @@ private:
 };
 
 template <int dim>
+class DesingularizedVariableKernel
+{
+public:
+  DesingularizedVariableKernel(const std::shared_ptr<TestParameters<dim>> prm);
+
+  double
+  kernel_value(
+    const dealii::Point<dim> &px,
+    const dealii::Point<dim> &py,
+    unsigned int user_index_x = std::numeric_limits<unsigned int>::max(),
+    unsigned int user_index_y = std::numeric_limits<unsigned int>::max()) const;
+
+
+private:
+  const std::shared_ptr<TestParameters<dim>> prm;
+};
+
+template <int dim>
 class VariableFD : public H2OpusWrappers::KernelFEM<dim>
 {
 public:
