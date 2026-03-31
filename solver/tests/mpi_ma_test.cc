@@ -21,7 +21,6 @@
 using namespace dealii;
 
 
-
 TEST(MPIMaTest, TestProblem)
 {
   const unsigned int dim = 2;
@@ -48,7 +47,7 @@ TEST(MPIMaTest, TestProblem)
   if (rank == 0)
     std::cout << "Performing MC simulation ... \n";
 
-  unsigned int n_sampling = 1;
+  unsigned int n_sampling = 10;
 
   dealii::spde::DistributedRandomVectorGenerator<dim> random_generator(
     mpi_communicator, 0.0, 1.0);
@@ -88,11 +87,12 @@ TEST(MPIMaTest, TestProblem)
                                                   far_field_constraints,
                                                   rhs);
       problem.solve();
+      problem.output_results("ma_field" + std::to_string(kk));
       mean_solution.add(1.0 / n_sampling, solution);
       sampling_vector[kk] = solution;
     }
   mean_solution.compress(VectorOperation::add);
 
   solution = mean_solution;
-  problem.output_results("ma_field");
+  problem.output_results("ma_field_mean");
 }

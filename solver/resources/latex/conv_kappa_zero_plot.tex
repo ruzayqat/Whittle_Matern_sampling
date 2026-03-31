@@ -1,0 +1,56 @@
+\documentclass[tikz]{standalone}
+\usepackage{pgfplots}
+\usepackage{pgfplotstable}
+\pgfplotsset{compat=newest}
+
+\begin{document}
+\begin{tikzpicture}
+\begin{loglogaxis}[
+    xlabel={Number of DoFs ($N$)},
+    ylabel={$L^2$ error},
+    legend pos=south west,
+    legend style={font=\small, cells={anchor=west}},
+    grid=both,
+    grid style={line width=0.1pt, draw=gray!30},
+    major grid style={line width=0.2pt, draw=gray!50},
+    width=11cm,
+    height=8.5cm,
+    xmin=150, xmax=70000,
+]
+
+% --- s = 0.3 ---
+% h-rate = min(0.3+0.5, 1) = 0.8, N-rate = 0.8/2 = 0.4
+\addplot[blue, mark=square*, thick]
+    table[x index=0, y index=1] {conv_kappa_zero_s03.dat};
+\addlegendentry{$s=0.3$}
+
+\addplot[blue, dashed, thin, domain=200:60000, samples=2, forget plot]
+    {0.55 * x^(-0.4)};
+\node[blue, font=\footnotesize, anchor=west] at (axis cs:300, 4.5e-02)
+    {$\mathcal{O}(N^{-0.4})$};
+
+% --- s = 0.5 ---
+% h-rate = min(0.5+0.5, 1) = 1.0, N-rate = 1.0/2 = 0.5
+\addplot[red, mark=triangle*, thick]
+    table[x index=0, y index=1] {conv_kappa_zero_s05.dat};
+\addlegendentry{$s=0.5$}
+
+\addplot[red, dashed, thin, domain=200:60000, samples=2, forget plot]
+    {0.35 * x^(-0.5)};
+\node[red, font=\footnotesize, anchor=west] at (axis cs:300, 1.5e-02)
+    {$\mathcal{O}(N^{-0.5})$};
+
+% --- s = 0.7 ---
+% h-rate = min(0.7+0.5, 1) = 1.0, N-rate = 1.0/2 = 0.5
+\addplot[black!60!green, mark=o, thick]
+    table[x index=0, y index=1] {conv_kappa_zero_s07.dat};
+\addlegendentry{$s=0.7$}
+
+\addplot[black!60!green, dashed, thin, domain=200:60000, samples=2, forget plot]
+    {0.15 * x^(-0.5)};
+\node[black!60!green, font=\footnotesize, anchor=west] at (axis cs:300, 5.5e-03)
+    {$\mathcal{O}(N^{-0.5})$};
+
+\end{loglogaxis}
+\end{tikzpicture}
+\end{document}
