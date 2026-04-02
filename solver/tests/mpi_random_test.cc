@@ -12,6 +12,10 @@
 #include <gsl/gsl_sf_gamma.h>
 #include <gtest/gtest.h>
 
+#include <cstdlib>
+#include <fstream>
+#include <iomanip>
+
 #include "FractionalVO/dealii_utilities.h"
 #include "FractionalVO/gmsh_ellipse.h"
 #include "FractionalVO/mpi_variable_order.h"
@@ -1048,4 +1052,197 @@ TEST(RandomTest, FloweryTest)
                                               rhs);
   problem.solve();
   problem.output_results("flowery_random_sample");
+}
+
+TEST(RandomTest, CheckConstOrderWeakConvergence)
+{
+  const unsigned int dim = 2;
+
+  // Read S_VALUE, LEVEL, and N_SAMPLES from environment variables.
+  // The orchestration script sets these per invocation.
+  const char *s_env       = std::getenv("S_VALUE");
+  const char *level_env   = std::getenv("LEVEL");
+  const char *samples_env = std::getenv("N_SAMPLES");
+  ASSERT_NE(s_env, nullptr) << "Set S_VALUE env var (0.55, 0.75, or 0.9)";
+  ASSERT_NE(level_env, nullptr) << "Set LEVEL env var (0, 1, 2, ...)";
+
+  const double       s_val     = std::stod(s_env);
+  const unsigned int level     = std::stoul(level_env);
+  const unsigned int n_samples = samples_env ? std::stoul(samples_env) : 500;
+
+  struct SConfig
+  {
+    double      s;
+    std::string prm_file;
+    std::string used_prm_file;
+    std::string dat_file;
+  };
+
+  std::vector<SConfig> all_configs = {
+    {0.55,
+     RESOURCE_DIR "/tests/mpi_weak_conv_s055_test.prm",
+     RESOURCE_DIR "/tests/used_mpi_weak_conv_s055_test.prm",
+     RESOURCE_DIR "/latex/weak_conv_s055.dat"},
+    {0.75,
+     RESOURCE_DIR "/tests/mpi_weak_conv_s075_test.prm",
+     RESOURCE_DIR "/tests/used_mpi_weak_conv_s075_test.prm",
+     RESOURCE_DIR "/latex/weak_conv_s075.dat"},
+    {0.9,
+     RESOURCE_DIR "/tests/mpi_weak_conv_s090_test.prm",
+     RESOURCE_DIR "/tests/used_mpi_weak_conv_s090_test.prm",
+     RESOURCE_DIR "/latex/weak_conv_s090.dat"},
+  };
+
+  // Find the config matching the requested s value
+  const SConfig *cfg = nullptr;
+  for (const auto &c : all_configs)
+    if (std::abs(c.s - s_val) < 1e-10)
+      cfg = &c;
+  ASSERT_NE(cfg, nullptr) << "Unknown S_VALUE=" << s_val;
+
+  auto prm = std::make_shared<TestParameters<dim>>();
+  prm->initialize(cfg->prm_file, cfg->used_prm_file);
+
+  // Override refinement level
+  const unsigned int base_ref =
+    prm->triangulation_parameters.n_global_refinements;
+  prm->triangulation_parameters.n_global_refinements = base_ref + level;
+
+  MPIVariableOrder<dim> problem(prm);
+
+  MPI_Comm           mpi_communicator = MPI_COMM_WORLD;
+  const unsigned int rank = Utilities::MPI::this_mpi_process(mpi_communicator);
+
+  problem.make_grid();
+  problem.setup_system();
+  problem.assemble_system();
+  if (prm->triangulation_parameters.domain_type == "disk")
+    problem.assemble_complement();
+
+  const auto &dof_handler           = problem.get_dof_handler();
+  const auto &fe                    = problem.get_fe();
+  const auto &mapping               = problem.get_fe_mapping();
+  const auto &far_field_constraints = problem.get_constraints();
+  const auto &locally_relevant_dofs = problem.get_locally_relevant_dofs();
+  const auto &locally_owned_dofs    = problem.get_locally_owned_dofs();
+
+  // Assemble distributed mass matrix
+  DynamicSparsityPattern ff_dsp(locally_relevant_dofs);
+  DoFTools::make_sparsity_pattern(dof_handler,
+                                  ff_dsp,
+                                  far_field_constraints,
+                                  false);
+  SparsityTools::distribute_sparsity_pattern(ff_dsp,
+                                             locally_owned_dofs,
+                                             mpi_communicator,
+                                             locally_relevant_dofs);
+  far_field_constraints.condense(ff_dsp);
+
+  QGauss<dim>        quad(fe.degree + 1);
+  FEValues<dim>      fe_v(mapping, fe, quad, update_values | update_JxW_values);
+  FullMatrix<double> local_mass_matrix(fe.dofs_per_cell, fe.dofs_per_cell);
+  std::vector<types::global_dof_index> local_dof_indices(fe.dofs_per_cell);
+
+  TrilinosWrappers::SparseMatrix mass_matrix;
+  mass_matrix.reinit(locally_owned_dofs,
+                     locally_owned_dofs,
+                     ff_dsp,
+                     mpi_communicator);
+
+  // Only assemble over cells inside the unit disk so that
+  // u^T M_int u = ||u||^2_{L^2(Omega)} over Omega = {|x| < 1}.
+  for (const auto &cell : dof_handler.active_cell_iterators())
+    if (cell->is_locally_owned() && cell->center().norm() < 1.0)
+      {
+        local_mass_matrix = 0;
+        cell->get_dof_indices(local_dof_indices);
+        fe_v.reinit(cell);
+        for (unsigned int q_index = 0; q_index < quad.size(); ++q_index)
+          for (unsigned int i = 0; i < fe.dofs_per_cell; ++i)
+            for (unsigned int j = 0; j < fe.dofs_per_cell; ++j)
+              local_mass_matrix(i, j) += fe_v.shape_value(i, q_index) *
+                                         fe_v.shape_value(j, q_index) *
+                                         fe_v.JxW(q_index);
+        far_field_constraints.distribute_local_to_global(local_mass_matrix,
+                                                         local_dof_indices,
+                                                         mass_matrix);
+      }
+  mass_matrix.compress(VectorOperation::add);
+
+  // Monte Carlo: compute E[||u||^2_{L^2(Omega)}] = E[u^T M_int u]
+  dealii::spde::DistributedRandomVectorGenerator<dim> random_generator(
+    mpi_communicator, 0.0, 1.0);
+
+  auto &rhs      = problem.get_rhs();
+  auto &solution = problem.get_solution();
+
+  TrilinosWrappers::MPI::Vector Mu(locally_owned_dofs, mpi_communicator);
+
+  double sum_l2_norm_sq = 0.0;
+
+  if (rank == 0)
+    std::cout << "MC sampling: s=" << cfg->s << " level=" << level
+              << " n_samples=" << n_samples << std::endl;
+
+  int next_milestone = 0;
+  for (unsigned int kk = 0; kk < n_samples; ++kk)
+    {
+      int current_percent = (100 * (kk + 1)) / n_samples;
+      if (rank == 0 && current_percent >= next_milestone)
+        {
+          std::cout << "\rProgress: " << next_milestone << "%" << std::flush;
+          next_milestone += 10;
+        }
+
+      solution = 0;
+      rhs      = 0;
+      random_generator.get_distributed_random_rhs(dof_handler,
+                                                  far_field_constraints,
+                                                  rhs);
+      problem.solve();
+
+      // ||u||^2_{L^2} = u^T M u
+      mass_matrix.vmult(Mu, solution);
+      const double l2_norm_sq = solution * Mu;
+      sum_l2_norm_sq += l2_norm_sq;
+    }
+
+  if (rank == 0)
+    std::cout << std::endl;
+
+  const double mc_mean_l2_sq = sum_l2_norm_sq / n_samples;
+
+  // Exact: E[||u||^2_{L^2}] = integral of C(x,x) over Omega
+  //   = sigma^2 * |Omega|
+  // where sigma^2 = Gamma(nu) / (Gamma(nu+d/2) * (4*pi)^{d/2} * kappa^{2*nu})
+  //       nu = 2*s - d/2
+  //       |Omega| = pi * R^2 = pi for unit disk (R=1)
+  const double kappa = prm->constants.kappa;
+  const double s     = prm->fractional_power.value(Point<dim>());
+  const double nu    = 2.0 * s - dim / 2.0;
+  const double sigma_square =
+    gsl_sf_gamma(nu) / (gsl_sf_gamma(nu + dim / 2.0) *
+                        pow(4 * numbers::PI, dim / 2.0) * pow(kappa, 2 * nu));
+  const double domain_area = numbers::PI; // unit disk R=1
+  const double exact_l2_sq = sigma_square * domain_area;
+
+  const double       error = std::abs(mc_mean_l2_sq - exact_l2_sq);
+  const unsigned int ndofs = problem.get_n_global_dofs();
+
+  // Restore original refinement
+  prm->triangulation_parameters.n_global_refinements = base_ref;
+
+  if (rank == 0)
+    {
+      std::cout << "s=" << cfg->s << " level=" << level << " ndofs=" << ndofs
+                << " mc_mean=" << std::scientific << std::setprecision(8)
+                << mc_mean_l2_sq << " exact=" << exact_l2_sq
+                << " error=" << error << std::endl;
+
+      // Append to dat file
+      std::ofstream out(cfg->dat_file, std::ios::app);
+      out << ndofs << " " << std::scientific << std::setprecision(8)
+          << mc_mean_l2_sq << " " << exact_l2_sq << " " << error << "\n";
+      out.close();
+    }
 }

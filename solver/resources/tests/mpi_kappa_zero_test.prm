@@ -11,7 +11,7 @@ subsection CG Solver Settings
 end
 
 subsection Constants
-  set kappa = 0.015625
+  set kappa = 1e-4
   set tau   = 1
 end
 

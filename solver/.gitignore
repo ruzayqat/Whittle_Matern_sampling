@@ -46,3 +46,13 @@ paper/paper.fdb_latexmk
 paper/paper.fls
 paper/paper.log
 paper/paper.synctex.gz
+
+# LaTeX generated files in resources/latex
+resources/latex/*.aux
+resources/latex/*.log
+resources/latex/*.pdf
+resources/latex/*.dat
+resources/latex/*.fdb_latexmk
+resources/latex/*.fls
+resources/latex/convergence_run.log
+resources/latex/output_files/

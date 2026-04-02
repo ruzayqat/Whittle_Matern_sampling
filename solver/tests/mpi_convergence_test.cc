@@ -10,6 +10,10 @@
 #include <gsl/gsl_sf_gamma.h>
 #include <gtest/gtest.h>
 
+#include <cstdlib>
+#include <fstream>
+#include <iomanip>
+
 #include "FractionalVO/gmsh_ellipse.h"
 #include "FractionalVO/mpi_variable_order.h"
 #include "FractionalVO/parameter.h"
@@ -201,4 +205,117 @@ TEST(MPIConvergenceTest, TestKappaZero)
     << ", observed " << observed_rate;
 
   // problem.get_timer().print_summary();
+}
+
+TEST(MPIConvergenceTest, KappaZeroPlotData)
+{
+  const unsigned int dim = 2;
+
+  // Read S_VALUE and LEVEL from environment variables.
+  // The orchestration script sets these per invocation.
+  const char *s_env     = std::getenv("S_VALUE");
+  const char *level_env = std::getenv("LEVEL");
+  ASSERT_NE(s_env, nullptr) << "Set S_VALUE env var (0.3, 0.5, or 0.7)";
+  ASSERT_NE(level_env, nullptr) << "Set LEVEL env var (0, 1, 2, ...)";
+
+  const double       s_val = std::stod(s_env);
+  const unsigned int level = std::stoul(level_env);
+
+  struct SConfig
+  {
+    double      s;
+    std::string prm_file;
+    std::string used_prm_file;
+    std::string dat_file;
+  };
+
+  std::vector<SConfig> all_configs = {
+    {0.3,
+     RESOURCE_DIR "/tests/mpi_kappa_zero_s03_test.prm",
+     RESOURCE_DIR "/tests/used_mpi_kappa_zero_s03_test.prm",
+     RESOURCE_DIR "/latex/conv_kappa_zero_s03.dat"},
+    {0.5,
+     RESOURCE_DIR "/tests/mpi_kappa_zero_s05_test.prm",
+     RESOURCE_DIR "/tests/used_mpi_kappa_zero_s05_test.prm",
+     RESOURCE_DIR "/latex/conv_kappa_zero_s05.dat"},
+    {0.7,
+     RESOURCE_DIR "/tests/mpi_kappa_zero_test.prm",
+     RESOURCE_DIR "/tests/used_mpi_kappa_zero_s07_test.prm",
+     RESOURCE_DIR "/latex/conv_kappa_zero_s07.dat"},
+  };
+
+  // Find the config matching the requested s value
+  const SConfig *cfg = nullptr;
+  for (const auto &c : all_configs)
+    if (std::abs(c.s - s_val) < 1e-10)
+      cfg = &c;
+  ASSERT_NE(cfg, nullptr) << "Unknown S_VALUE=" << s_val;
+
+  auto prm = std::make_shared<TestParameters<dim>>();
+  prm->initialize(cfg->prm_file, cfg->used_prm_file);
+
+  const double power = cfg->s;
+  const double coe =
+    pow(2, -2. * power) / (std::tgamma(1 + power) * std::tgamma(1 + power));
+
+  std::function<double(const Point<dim> &)> test_sol_function =
+    [&coe, &power](const Point<dim> &p) {
+      if (p.norm() < 1)
+        return coe * pow(1 - p.norm() * p.norm(), power);
+      else
+        return 0.;
+    };
+
+  auto compute_l2_error = [&](MPIVariableOrder<dim> &problem) {
+    TrilinosWrappers::MPI::Vector locally_relevant_solution(
+      problem.get_locally_owned_dofs(),
+      problem.get_locally_relevant_dofs(),
+      MPI_COMM_WORLD);
+    locally_relevant_solution = problem.get_solution();
+
+    auto sol_function = std::make_shared<ScalarFunctionFromFunctionObject<dim>>(
+      test_sol_function);
+    Vector<float> difference_per_cell_l2(
+      problem.get_triangulation().n_active_cells());
+    VectorTools::integrate_difference(problem.get_fe_mapping(),
+                                      problem.get_dof_handler(),
+                                      locally_relevant_solution,
+                                      *sol_function,
+                                      difference_per_cell_l2,
+                                      QWitherdenVincentSimplex<dim>(2),
+                                      VectorTools::L2_norm);
+    return VectorTools::compute_global_error(problem.get_triangulation(),
+                                             difference_per_cell_l2,
+                                             VectorTools::L2_norm);
+  };
+
+  const unsigned int base_ref =
+    prm->triangulation_parameters.n_global_refinements;
+  prm->triangulation_parameters.n_global_refinements = base_ref + level;
+
+  MPIVariableOrder<dim> problem(prm);
+  problem.make_grid();
+  problem.setup_system();
+  problem.compute_rhs();
+  problem.assemble_system();
+  problem.assemble_complement();
+  problem.solve();
+
+  const double       l2_error = compute_l2_error(problem);
+  const unsigned int ndofs    = problem.get_n_global_dofs();
+
+  prm->triangulation_parameters.n_global_refinements = base_ref;
+
+  if (Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0)
+    {
+      std::cout << "s=" << power << " level=" << level << " ndofs=" << ndofs
+                << " l2_error=" << std::scientific << std::setprecision(8)
+                << l2_error << std::endl;
+
+      // Append to dat file
+      std::ofstream out(cfg->dat_file, std::ios::app);
+      out << ndofs << " " << std::scientific << std::setprecision(8) << l2_error
+          << "\n";
+      out.close();
+    }
 }
