@@ -37,7 +37,8 @@ get_np() {
   if (( level < ${#arr[@]} )); then
     echo "${arr[$level]}"
   else
-    echo "${arr[-1]}"
+    local last_index=$(( ${#arr[@]} - 1 ))
+    echo "${arr[$last_index]}"
   fi
 }
 
