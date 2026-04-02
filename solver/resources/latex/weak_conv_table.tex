@@ -1,0 +1,177 @@
+\documentclass{standalone}
+\usepackage{booktabs}
+\usepackage{pgfplotstable}
+\pgfplotsset{compat=newest}
+
+% ---------------------------------------------------------------
+%  Macro: build a convergence table from a .dat file
+%  Columns in .dat: ndofs  mc_mean  exact  error
+% ---------------------------------------------------------------
+\pgfplotstableread{weak_conv_s055.dat}\dataSfivefive
+\pgfplotstableread{weak_conv_s075.dat}\dataSsevenfive
+\pgfplotstableread{weak_conv_s090.dat}\dataSnineoh
+
+% Add convergence-rate column (log2 ratio of successive errors)
+\pgfplotstablecreatecol[
+  create col/expr={
+    \pgfplotstablerow == 0
+    ? 0
+    : ln(\prevrow{3}/\thisrow{3}) / ln(\thisrow{0}/\prevrow{0}) * (-1)
+  }
+]{rate}\dataSfivefive
+
+\pgfplotstablecreatecol[
+  create col/expr={
+    \pgfplotstablerow == 0
+    ? 0
+    : ln(\prevrow{3}/\thisrow{3}) / ln(\thisrow{0}/\prevrow{0}) * (-1)
+  }
+]{rate}\dataSsevenfive
+
+\pgfplotstablecreatecol[
+  create col/expr={
+    \pgfplotstablerow == 0
+    ? 0
+    : ln(\prevrow{3}/\thisrow{3}) / ln(\thisrow{0}/\prevrow{0}) * (-1)
+  }
+]{rate}\dataSnineoh
+
+\begin{document}
+
+% ---------- s = 0.55 ----------
+\pgfplotstabletypeset[
+  every head row/.style={
+    before row={%
+      \multicolumn{4}{c}{\textbf{Weak convergence: $s = 0.55$, $\kappa = 0.5$}}\\[2pt]
+      \toprule
+    },
+    after row=\midrule,
+  },
+  every last row/.style={after row=\bottomrule},
+  columns={0, 2, 3, rate},
+  columns/0/.style={
+    column name={DoFs},
+    int detect,
+    column type={r},
+  },
+  columns/2/.style={
+    column name={Exact $\sigma^2|\Omega|$},
+    sci, sci zerofill,
+    precision=4,
+    column type={r},
+  },
+  columns/3/.style={
+    column name={Error},
+    sci, sci zerofill,
+    precision=4,
+    column type={r},
+  },
+  columns/rate/.style={
+    column name={Rate},
+    fixed, fixed zerofill,
+    precision=2,
+    column type={r},
+    postproc cell content/.append code={%
+      \pgfkeysgetvalue{/pgfplots/table/@cell content}\content
+      \pgfmathfloatparsenumber{\content}
+      \pgfmathfloatlessthan{\pgfmathresult}{0.005}%
+      \ifpgfmathfloatcomparison
+        \pgfkeyssetvalue{/pgfplots/table/@cell content}{---}%
+      \fi
+    },
+  },
+]\dataSfivefive
+
+\hspace{1cm}
+
+% ---------- s = 0.75 ----------
+\pgfplotstabletypeset[
+  every head row/.style={
+    before row={%
+      \multicolumn{4}{c}{\textbf{Weak convergence: $s = 0.75$, $\kappa = 0.5$}}\\[2pt]
+      \toprule
+    },
+    after row=\midrule,
+  },
+  every last row/.style={after row=\bottomrule},
+  columns={0, 2, 3, rate},
+  columns/0/.style={
+    column name={DoFs},
+    int detect,
+    column type={r},
+  },
+  columns/2/.style={
+    column name={Exact $\sigma^2|\Omega|$},
+    sci, sci zerofill,
+    precision=4,
+    column type={r},
+  },
+  columns/3/.style={
+    column name={Error},
+    sci, sci zerofill,
+    precision=4,
+    column type={r},
+  },
+  columns/rate/.style={
+    column name={Rate},
+    fixed, fixed zerofill,
+    precision=2,
+    column type={r},
+    postproc cell content/.append code={%
+      \pgfkeysgetvalue{/pgfplots/table/@cell content}\content
+      \pgfmathfloatparsenumber{\content}
+      \pgfmathfloatlessthan{\pgfmathresult}{0.005}%
+      \ifpgfmathfloatcomparison
+        \pgfkeyssetvalue{/pgfplots/table/@cell content}{---}%
+      \fi
+    },
+  },
+]\dataSsevenfive
+
+\hspace{1cm}
+
+% ---------- s = 0.9 ----------
+\pgfplotstabletypeset[
+  every head row/.style={
+    before row={%
+      \multicolumn{4}{c}{\textbf{Weak convergence: $s = 0.9$, $\kappa = 0.5$}}\\[2pt]
+      \toprule
+    },
+    after row=\midrule,
+  },
+  every last row/.style={after row=\bottomrule},
+  columns={0, 2, 3, rate},
+  columns/0/.style={
+    column name={DoFs},
+    int detect,
+    column type={r},
+  },
+  columns/2/.style={
+    column name={Exact $\sigma^2|\Omega|$},
+    sci, sci zerofill,
+    precision=4,
+    column type={r},
+  },
+  columns/3/.style={
+    column name={Error},
+    sci, sci zerofill,
+    precision=4,
+    column type={r},
+  },
+  columns/rate/.style={
+    column name={Rate},
+    fixed, fixed zerofill,
+    precision=2,
+    column type={r},
+    postproc cell content/.append code={%
+      \pgfkeysgetvalue{/pgfplots/table/@cell content}\content
+      \pgfmathfloatparsenumber{\content}
+      \pgfmathfloatlessthan{\pgfmathresult}{0.005}%
+      \ifpgfmathfloatcomparison
+        \pgfkeyssetvalue{/pgfplots/table/@cell content}{---}%
+      \fi
+    },
+  },
+]\dataSnineoh
+
+\end{document}

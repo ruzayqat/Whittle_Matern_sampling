@@ -891,8 +891,8 @@ namespace FDAssembler
                                  cell->vertex(0));
           const Point<dim> y_q_1(xi_q[qxi][0] * (unit_q_1_y[qeta] * B) +
                                  cell->vertex(0));
-          const double     power_q_1 = (prm->fractional_power.value(x_q_1) +
-                                    prm->fractional_power.value(y_q_1)) /
+          const double     power_q_1 = (prm->fractional_power_value(cell->user_index(), x_q_1) +
+                                    prm->fractional_power_value(cell->user_index(), y_q_1)) /
                                    2.;
           const double coe1 =
             prm->coefficient.value(x_q_1) *
@@ -919,8 +919,8 @@ namespace FDAssembler
                                  cell->vertex(0));
           const Point<dim> y_q_2((xi_q[qxi][0] * unit_q_2_y[qeta]) * B +
                                  cell->vertex(0));
-          const double     power_q_2 = (prm->fractional_power.value(x_q_2) +
-                                    prm->fractional_power.value(y_q_2)) /
+          const double     power_q_2 = (prm->fractional_power_value(cell->user_index(), x_q_2) +
+                                    prm->fractional_power_value(cell->user_index(), y_q_2)) /
                                    2.;
           const double coe2 =
             prm->coefficient.value(x_q_2) *
@@ -946,8 +946,8 @@ namespace FDAssembler
                                  cell->vertex(0));
           const Point<dim> y_q_3((xi_q[qxi][0] * unit_q_3_y[qeta]) * B +
                                  cell->vertex(0));
-          const double     power_q_3 = (prm->fractional_power.value(x_q_3) +
-                                    prm->fractional_power.value(y_q_3)) /
+          const double     power_q_3 = (prm->fractional_power_value(cell->user_index(), x_q_3) +
+                                    prm->fractional_power_value(cell->user_index(), y_q_3)) /
                                    2.;
           const double coe3 =
             prm->coefficient.value(x_q_3) *
@@ -1154,8 +1154,8 @@ namespace FDAssembler
                                  cell->vertex(0));
           const Point<dim> y_q_1(xi_q[qxi][0] * (unit_q_1_y[qeta] * B) +
                                  cell->vertex(0));
-          const double     power_q_1 = (prm->fractional_power.value(x_q_1) +
-                                    prm->fractional_power.value(y_q_1)) /
+          const double     power_q_1 = (prm->fractional_power_value(user_index, x_q_1) +
+                                    prm->fractional_power_value(user_index, y_q_1)) /
                                    2.;
           const double coe1 =
             kernel.kernel_value(x_q_1, y_q_1, user_index, user_index);
@@ -1181,8 +1181,8 @@ namespace FDAssembler
                                  cell->vertex(0));
           const Point<dim> y_q_2((xi_q[qxi][0] * unit_q_2_y[qeta]) * B +
                                  cell->vertex(0));
-          const double     power_q_2 = (prm->fractional_power.value(x_q_2) +
-                                    prm->fractional_power.value(y_q_2)) /
+          const double     power_q_2 = (prm->fractional_power_value(user_index, x_q_2) +
+                                    prm->fractional_power_value(user_index, y_q_2)) /
                                    2.;
           const double coe2 =
             kernel.kernel_value(x_q_2, y_q_2, user_index, user_index);
@@ -1207,8 +1207,8 @@ namespace FDAssembler
                                  cell->vertex(0));
           const Point<dim> y_q_3((xi_q[qxi][0] * unit_q_3_y[qeta]) * B +
                                  cell->vertex(0));
-          const double     power_q_3 = (prm->fractional_power.value(x_q_3) +
-                                    prm->fractional_power.value(y_q_3)) /
+          const double     power_q_3 = (prm->fractional_power_value(user_index, x_q_3) +
+                                    prm->fractional_power_value(user_index, y_q_3)) /
                                    2.;
           const double coe3 =
             kernel.kernel_value(x_q_3, y_q_3, user_index, user_index);

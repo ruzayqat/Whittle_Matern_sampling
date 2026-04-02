@@ -1,0 +1,57 @@
+\documentclass[tikz]{standalone}
+\usepackage{pgfplots}
+\usepackage{pgfplotstable}
+\pgfplotsset{compat=newest}
+
+\begin{document}
+\begin{tikzpicture}
+\begin{loglogaxis}[
+    xlabel={Number of DoFs ($N$)},
+    ylabel={$|\mathbb{E}[\|u\|_{L^2}^2] - \sigma^2|\Omega||$},
+    legend pos=south west,
+    legend style={font=\small, cells={anchor=west}},
+    grid=both,
+    grid style={line width=0.1pt, draw=gray!30},
+    major grid style={line width=0.2pt, draw=gray!50},
+    width=11cm,
+    height=8.5cm,
+    title={Weak convergence: $\kappa=0.5$, geometric disk},
+]
+
+% Data format: ndofs  mc_mean  exact  error
+% --- s = 0.55 ---
+% h-rate = min(s+1/2, 1) = min(1.05, 1) = 1.0, N-rate = 0.5
+\addplot[blue, mark=square*, thick]
+    table[x index=0, y index=3] {weak_conv_s055.dat};
+\addlegendentry{$s=0.55$}
+
+\addplot[blue, dashed, thin, domain=200:60000, samples=2, forget plot]
+    {2.0 * x^(-0.5)};
+\node[blue, font=\footnotesize, anchor=west] at (axis cs:300, 1.5e-01)
+    {$\mathcal{O}(N^{-0.5})$};
+
+% --- s = 0.75 ---
+% h-rate = min(1.25, 1) = 1.0, N-rate = 0.5
+\addplot[red, mark=triangle*, thick]
+    table[x index=0, y index=3] {weak_conv_s075.dat};
+\addlegendentry{$s=0.75$}
+
+\addplot[red, dashed, thin, domain=200:60000, samples=2, forget plot]
+    {1.0 * x^(-0.5)};
+\node[red, font=\footnotesize, anchor=west] at (axis cs:300, 6e-02)
+    {$\mathcal{O}(N^{-0.5})$};
+
+% --- s = 0.9 ---
+% h-rate = min(1.4, 1) = 1.0, N-rate = 0.5
+\addplot[black!60!green, mark=o, thick]
+    table[x index=0, y index=3] {weak_conv_s090.dat};
+\addlegendentry{$s=0.9$}
+
+\addplot[black!60!green, dashed, thin, domain=200:60000, samples=2, forget plot]
+    {0.5 * x^(-0.5)};
+\node[black!60!green, font=\footnotesize, anchor=west] at (axis cs:300, 2.5e-02)
+    {$\mathcal{O}(N^{-0.5})$};
+
+\end{loglogaxis}
+\end{tikzpicture}
+\end{document}

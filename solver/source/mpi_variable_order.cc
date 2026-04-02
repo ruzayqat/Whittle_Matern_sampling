@@ -1264,7 +1264,8 @@ MPIVariableOrder<dim>::Tvmult(TrilinosWrappers::MPI::Vector       &dst,
 
 template <int dim>
 void
-MPIVariableOrder<dim>::output_results(const std::string &filename) const
+MPIVariableOrder<dim>::output_results(const std::string &filename,
+                                      const std::string &output_directory) const
 {
   TrilinosWrappers::MPI::Vector locally_relevant_solution(locally_owned_dofs,
                                                           locally_relevant_dofs,
@@ -1286,9 +1287,9 @@ MPIVariableOrder<dim>::output_results(const std::string &filename) const
 
   data_out.build_patches(mapping);
   data_out.write_vtu_with_pvtu_record(
-    "./", filename, 0, mpi_communicator, 2, 8);
-  pcout << "Write distributed solution file: " << filename << "_00.pvtu"
-        << std::endl;
+    output_directory, filename, 0, mpi_communicator, 2, 8);
+  pcout << "Write distributed solution file: " << output_directory << filename
+        << "_00.pvtu" << std::endl;
 
   // get serial solution
   // TrilinosWrappers::MPI::Vector

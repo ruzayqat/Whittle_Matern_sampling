@@ -1,0 +1,40 @@
+\documentclass[border=5pt]{standalone}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+
+\begin{document}
+
+\begin{tikzpicture}
+\begin{loglogaxis}[
+    xlabel={Number of DOFs},
+    ylabel={Error},
+    legend pos=south west,
+    grid=major,
+    width=12cm,
+    height=9cm,
+    title={MA Domain Self-Convergence},
+    legend cell align=left,
+    cycle list name=color list,
+]
+
+% Solution self-convergence: E[||u_f - P u_c||^2_M]^{1/2}
+\addplot table[x index=0, y index=1] {ma_sol_conv.dat};
+\addlegendentry{Solution: $\sqrt{E[\|u_f - P u_c\|^2_M]}$}
+
+% Covariance self-convergence: ||C_f - P C_c P^T||_F
+\addplot table[x index=0, y index=1] {ma_cov_conv.dat};
+\addlegendentry{Covariance: $\|C_f - P C_c P^T\|_F$}
+
+% Reference slopes
+\addplot[dashed, black, domain=100:10000]
+  {0.5*x^(-0.05)};
+\addlegendentry{$O(h^{2\underline{s}-d/2})$, rate $\approx 0.1$}
+
+\addplot[dotted, black, domain=100:10000]
+  {5*x^(-0.6)};
+\addlegendentry{$O(h^{4\underline{s}-d/2})$, rate $\approx 1.2$}
+
+\end{loglogaxis}
+\end{tikzpicture}
+
+\end{document}

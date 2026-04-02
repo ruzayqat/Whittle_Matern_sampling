@@ -1,0 +1,39 @@
+\documentclass{standalone}
+\usepackage{booktabs}
+\usepackage{pgfplotstable}
+\pgfplotsset{compat=1.18}
+
+\begin{document}
+
+\pgfplotstableset{
+    every head row/.style={before row=\toprule, after row=\midrule},
+    every last row/.style={after row=\bottomrule},
+    columns/0/.style={column name={DOFs}, int detect},
+    columns/1/.style={column name={Error}, sci, sci zerofill, precision=4},
+}
+
+\begin{tabular}{cc}
+
+% Solution convergence table
+\pgfplotstabletypesetfile[
+    columns={0,1},
+    every head row/.append style={before row={%
+        \multicolumn{2}{c}{\textbf{Solution Self-Convergence}} \\
+        \multicolumn{2}{c}{$\sqrt{E[\|u_f - P u_c\|^2_M]}$} \\
+        \toprule}},
+]{ma_sol_conv.dat}
+
+&
+
+% Covariance convergence table
+\pgfplotstabletypesetfile[
+    columns={0,1},
+    every head row/.append style={before row={%
+        \multicolumn{2}{c}{\textbf{Covariance Self-Convergence}} \\
+        \multicolumn{2}{c}{$\|C_f - P C_c P^T\|_F$} \\
+        \toprule}},
+]{ma_cov_conv.dat}
+
+\end{tabular}
+
+\end{document}

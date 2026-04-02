@@ -204,7 +204,8 @@ public:
   solve();
 
   void
-  output_results(const std::string &filename = "solution") const;
+  output_results(const std::string &filename         = "solution",
+                 const std::string &output_directory  = "./") const;
 
   void
   compute_error(
@@ -415,6 +416,28 @@ public:
   copy_from_mg(const dealii::DoFHandler<dim>           &dof_handler,
                VectorType                              &dst,
                const dealii::MGLevelObject<VectorType> &src) const;
+
+  const dealii::TrilinosWrappers::SparseMatrix &
+  get_prolongation_matrix(const unsigned int level) const
+  {
+    Assert(level >= min_level + 1 &&
+             level - min_level - 1 < prolongation_matrices.size(),
+           dealii::ExcIndexRange(level,
+                                 min_level + 1,
+                                 min_level + 1 + prolongation_matrices.size()));
+    return *prolongation_matrices[level - min_level - 1];
+  }
+
+  const dealii::TrilinosWrappers::SparseMatrix &
+  get_restriction_matrix(const unsigned int level) const
+  {
+    Assert(level >= min_level + 1 &&
+             level - min_level - 1 < restriction_matrices.size(),
+           dealii::ExcIndexRange(level,
+                                 min_level + 1,
+                                 min_level + 1 + restriction_matrices.size()));
+    return *restriction_matrices[level - min_level - 1];
+  }
 
 protected:
   std::vector<std::shared_ptr<typename dealii::TrilinosWrappers::SparseMatrix>>

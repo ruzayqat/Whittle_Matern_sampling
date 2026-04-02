@@ -4,3 +4,13 @@ build_xcode/
 new-model.yaml
 thrust/.DS_Store
 h2opus/.DS_Store
+
+# Generated runtime/postprocessing artifacts
+mpi_grid_*.vtu
+mpi_grid_*.pvtu
+solver/resources/latex/mpi_grid_*.vtu
+solver/resources/latex/mpi_grid_*.pvtu
+solver/resources/latex/*.synctex.gz
+solver/resources/latex/*_line.csv
+solver/resources/latex/*_line.png
+solver/resources/latex/*_sol_conv.png
