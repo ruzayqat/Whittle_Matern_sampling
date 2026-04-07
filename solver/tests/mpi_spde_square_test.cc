@@ -5,6 +5,10 @@
 
 #include <deal.II/lac/sparsity_tools.h>
 
+#include <deal.II/multigrid/mg_coarse.h>
+#include <deal.II/multigrid/mg_matrix.h>
+#include <deal.II/multigrid/multigrid.h>
+
 #include <deal.II/numerics/data_out.h>
 #include <deal.II/numerics/vector_tools.h>
 
@@ -14,6 +18,7 @@
 
 #include <map>
 
+#include "FractionalVO/MGSmootherPrimitive.h"
 #include "FractionalVO/dealii_utilities.h"
 #include "FractionalVO/gmsh_ellipse.h"
 #include "FractionalVO/mpi_variable_order.h"
@@ -191,8 +196,10 @@ TEST(MPISquareTest, SolutionSelfConvergence)
   const char  *env_min_level = std::getenv("MIN_LEVEL");
   const char  *env_n_samples = std::getenv("N_SAMPLES");
   const char  *env_dat_file  = std::getenv("DAT_FILE");
+  const char  *env_use_mg    = std::getenv("USE_MG");
   unsigned int level         = env_level ? std::atoi(env_level) : 1;
   unsigned int n_samples     = env_n_samples ? std::atoi(env_n_samples) : 100;
+  bool         use_multigrid = (env_use_mg != nullptr);
 
   // Backward compatibility:
   // - new mode: set MIN_LEVEL and LEVEL (LEVEL is finest)
@@ -219,6 +226,7 @@ TEST(MPISquareTest, SolutionSelfConvergence)
   if (rank == 0)
     std::cout << "SolutionSelfConvergence (square): min_level=" << min_level
               << " fine_level=" << fine_level << " n_samples=" << n_samples
+              << " solver=" << (use_multigrid ? "multigrid" : "identity")
               << std::endl;
 
   for (int l = fine_level; l >= static_cast<int>(min_level); --l)
@@ -282,6 +290,8 @@ TEST(MPISquareTest, SolutionSelfConvergence)
   TrilinosWrappers::MPI::Vector M_diff_right(fine_owned, mpi_comm);
   TrilinosWrappers::MPI::Vector M_diff_global(fine_owned, mpi_comm);
 
+  std::map<unsigned int, unsigned int> solver_iterations;
+
   for (unsigned int kk = 0; kk < n_samples; ++kk)
     {
       // (a) Generate random RHS only on finest level.
@@ -300,11 +310,109 @@ TEST(MPISquareTest, SolutionSelfConvergence)
         }
 
       // (c) Solve on all levels with their restricted RHS.
+      //     - Coarsest level: identity preconditioner
+      //     - Higher levels: optional MG preconditioner over [min_level, l]
       for (unsigned int l = min_level; l <= fine_level; ++l)
         {
           operators[l].get_rhs()      = rhs_by_level[l];
           operators[l].get_solution() = 0;
-          operators[l].solve();
+
+          if (!use_multigrid || l == min_level)
+            {
+              operators[l].solve();
+              solver_iterations[l] =
+                0; // Identity solver doesn't report iterations
+            }
+          else
+            {
+              using VectorType      = TrilinosWrappers::MPI::Vector;
+              using LevelMatrixType = MPIVariableOrder<dim>;
+              using SmootherType    = VOJacobi<LevelMatrixType>;
+              using MGTransferType  = MGSimplexNestedTransfer<dim>;
+              using PreconditionType =
+                PreconditionMG<dim, VectorType, MGTransferType>;
+
+              mg::Matrix<VectorType> mg_matrix(operators);
+
+              MGLevelObject<typename SmootherType::AdditionalData>
+                smoother_data(min_level,
+                              fine_level,
+                              prm->multigrid_parameters.smoother_parameter);
+
+              MGSmootherPrimitivePrecondition<LevelMatrixType,
+                                              SmootherType,
+                                              VectorType>
+                mg_smoother;
+              mg_smoother.set_steps(prm->multigrid_parameters.smoother_n_steps);
+              mg_smoother.initialize(operators, smoother_data);
+              mg_smoother.set_symmetric(true);
+
+              SolverControl coarse_grid_solver_control(
+                prm->multigrid_parameters.coarse_solver_maxiter,
+                prm->multigrid_parameters.coarse_solver_abstol,
+                false,
+                false);
+              PreconditionIdentity              precondition_identity;
+              PrimitiveVectorMemory<VectorType> coarse_mem;
+              SolverCG<VectorType>              coarse_grid_solver(
+                coarse_grid_solver_control, coarse_mem);
+              MGCoarseGridIterativeSolver<VectorType,
+                                          SolverCG<VectorType>,
+                                          LevelMatrixType,
+                                          PreconditionIdentity>
+                mg_coarse_grid(coarse_grid_solver,
+                               operators[min_level],
+                               precondition_identity);
+
+              Multigrid<VectorType> mg(mg_matrix,
+                                       mg_coarse_grid,
+                                       transfers,
+                                       mg_smoother,
+                                       mg_smoother,
+                                       min_level,
+                                       l);
+
+              if (prm->multigrid_parameters.cycle_type == "w_cycle")
+                mg.set_cycle(Multigrid<VectorType>::w_cycle);
+              else
+                mg.set_cycle(Multigrid<VectorType>::v_cycle);
+
+              PreconditionType preconditioner(operators[l].get_dof_handler(),
+                                              mg,
+                                              transfers);
+
+              SolverControl solver_control(prm->solver_parameters.maxiter,
+                                           prm->solver_parameters.abstol);
+              PrimitiveVectorMemory<VectorType> mem;
+              SolverCG<VectorType>              solver(solver_control, mem);
+
+              if (rank == 0)
+                {
+                  solver.connect_condition_number_slot(
+                    [l](double condition_number) {
+                      std::cout
+                        << "  [MG level " << l
+                        << "] Estimated condition number: " << condition_number
+                        << std::endl;
+                    });
+
+                  solver.connect([l](const unsigned int iteration,
+                                     const double       check_value,
+                                     const VectorType &) {
+                    std::cout << "  [MG level " << l << "] PCG iterate "
+                              << iteration << ": " << check_value << std::endl;
+                    return SolverControl::success;
+                  });
+                }
+
+              solver.solve(operators[l],
+                           operators[l].get_solution(),
+                           operators[l].get_rhs(),
+                           preconditioner);
+
+              solver_iterations[l] = solver_control.last_step();
+            }
+
           solution_by_level[l] = operators[l].get_solution();
         }
 
@@ -381,11 +489,20 @@ TEST(MPISquareTest, SolutionSelfConvergence)
           const double rms_error_global =
             std::sqrt(sum_sq_error_global[l] / n_samples);
           const auto ndofs = operators[l].get_dof_handler().n_dofs();
+          const auto iters = solver_iterations[l];
+
+          std::string solver_info = "";
+          if (use_multigrid && l > min_level)
+            solver_info = " [MG iters=" + std::to_string(iters) + "]";
+          else if (l == min_level && use_multigrid)
+            solver_info = " [identity]";
+
           std::cout << "SolutionSelfConvergence result: level=" << l
                     << " ndofs=" << ndofs
                     << " rms_error_left=" << rms_error_left
                     << " rms_error_right=" << rms_error_right
-                    << " rms_error_global=" << rms_error_global << std::endl;
+                    << " rms_error_global=" << rms_error_global << solver_info
+                    << std::endl;
           // Output: ndofs, error_left, error_right, error_global
           ofs << ndofs << " " << rms_error_left << " " << rms_error_right << " "
               << rms_error_global << "\n";
