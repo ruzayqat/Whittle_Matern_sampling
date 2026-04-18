@@ -252,7 +252,7 @@ TEST(MPISquareTest, SolutionSelfConvergence)
   const auto &fine_owned       = operators[fine_level].get_locally_owned_dofs();
 
   // Assemble interior mass matrices on fine level (for three regions: left,
-  // right, global)
+  // right, global)  [used for reference-based errors]
   TrilinosWrappers::SparseMatrix fine_mass_left;
   TrilinosWrappers::SparseMatrix fine_mass_right;
   TrilinosWrappers::SparseMatrix fine_mass_global;
@@ -262,6 +262,18 @@ TEST(MPISquareTest, SolutionSelfConvergence)
                                 "right");
   assemble_interior_mass_matrix(operators[fine_level], fine_mass_global, "");
 
+  // Assemble per-level mass matrices (for consecutive-pair self-convergence)
+  // E_l = ||u_l - P_{l,l-1} u_{l-1}||_{M_l}
+  std::map<unsigned int, TrilinosWrappers::SparseMatrix> level_mass_left;
+  std::map<unsigned int, TrilinosWrappers::SparseMatrix> level_mass_right;
+  std::map<unsigned int, TrilinosWrappers::SparseMatrix> level_mass_global;
+  for (unsigned int l = min_level + 1; l <= fine_level; ++l)
+    {
+      assemble_interior_mass_matrix(operators[l], level_mass_left[l], "left");
+      assemble_interior_mass_matrix(operators[l], level_mass_right[l], "right");
+      assemble_interior_mass_matrix(operators[l], level_mass_global[l], "");
+    }
+
   // Random generator (operates on fine mesh)
   dealii::spde::DistributedRandomVectorGenerator<dim> random_generator(mpi_comm,
                                                                        0.0,
@@ -270,9 +282,14 @@ TEST(MPISquareTest, SolutionSelfConvergence)
   // Per-level vectors and accumulators (three error types each).
   std::map<unsigned int, TrilinosWrappers::MPI::Vector> rhs_by_level;
   std::map<unsigned int, TrilinosWrappers::MPI::Vector> solution_by_level;
+  // Reference-based accumulators: ||u_fine - P_l^fine u_l||_{M_fine}
   std::map<unsigned int, double>                        sum_sq_error_left;
   std::map<unsigned int, double>                        sum_sq_error_right;
   std::map<unsigned int, double>                        sum_sq_error_global;
+  // Consecutive-pair accumulators: ||u_l - P_{l,l-1} u_{l-1}||_{M_l}
+  std::map<unsigned int, double>                        sum_sq_self_left;
+  std::map<unsigned int, double>                        sum_sq_self_right;
+  std::map<unsigned int, double>                        sum_sq_self_global;
 
   for (unsigned int l = min_level; l <= fine_level; ++l)
     {
@@ -283,6 +300,9 @@ TEST(MPISquareTest, SolutionSelfConvergence)
       sum_sq_error_left[l]   = 0.0;
       sum_sq_error_right[l]  = 0.0;
       sum_sq_error_global[l] = 0.0;
+      sum_sq_self_left[l]    = 0.0;
+      sum_sq_self_right[l]   = 0.0;
+      sum_sq_self_global[l]  = 0.0;
     }
 
   TrilinosWrappers::MPI::Vector diff(fine_owned, mpi_comm);
@@ -467,6 +487,35 @@ TEST(MPISquareTest, SolutionSelfConvergence)
           sum_sq_error_global[l] += sq_error_global;
         }
 
+      // (e) Consecutive-pair self-convergence:
+      //     E_l = ||u_l - P_{l,l-1} u_{l-1}||_{M_l}  for l > min_level
+      for (unsigned int l = min_level + 1; l <= fine_level; ++l)
+        {
+          const auto &owned_l = operators[l].get_locally_owned_dofs();
+          TrilinosWrappers::MPI::Vector u_coarse_prolongated(owned_l,
+                                                             mpi_comm);
+          u_coarse_prolongated = 0;
+          transfers.prolongate(l, u_coarse_prolongated, solution_by_level[l - 1]);
+
+          TrilinosWrappers::MPI::Vector diff_self(owned_l, mpi_comm);
+          diff_self = solution_by_level[l];
+          diff_self -= u_coarse_prolongated;
+
+          TrilinosWrappers::MPI::Vector Mdiff(owned_l, mpi_comm);
+
+          Mdiff = 0;
+          level_mass_left[l].vmult(Mdiff, diff_self);
+          sum_sq_self_left[l] += diff_self * Mdiff;
+
+          Mdiff = 0;
+          level_mass_right[l].vmult(Mdiff, diff_self);
+          sum_sq_self_right[l] += diff_self * Mdiff;
+
+          Mdiff = 0;
+          level_mass_global[l].vmult(Mdiff, diff_self);
+          sum_sq_self_global[l] += diff_self * Mdiff;
+        }
+
       if (rank == 0 && ((kk + 1) % 10 == 0))
         std::cout << "  sample " << kk + 1 << "/" << n_samples
                   << "  sq_error_left(min_level)="
@@ -479,6 +528,10 @@ TEST(MPISquareTest, SolutionSelfConvergence)
       std::string dat_path =
         env_dat_file ? std::string(env_dat_file) : "square_sol_conv.dat";
       std::ofstream ofs(dat_path, std::ios::app);
+
+      // Header
+      ofs << "# Reference-based errors: rmsE = sqrt(E[||u_fine - P u_l||^2_{M_fine}])\n";
+      ofs << "# level ndofs rms_ref_left rms_ref_right rms_ref_global\n";
 
       for (unsigned int l = min_level; l <= fine_level; ++l)
         {
@@ -497,15 +550,38 @@ TEST(MPISquareTest, SolutionSelfConvergence)
           else if (l == min_level && use_multigrid)
             solver_info = " [identity]";
 
-          std::cout << "SolutionSelfConvergence result: level=" << l
+          std::cout << "RefBased result: level=" << l
                     << " ndofs=" << ndofs
                     << " rms_error_left=" << rms_error_left
                     << " rms_error_right=" << rms_error_right
                     << " rms_error_global=" << rms_error_global << solver_info
                     << std::endl;
-          // Output: ndofs, error_left, error_right, error_global
-          ofs << ndofs << " " << rms_error_left << " " << rms_error_right << " "
-              << rms_error_global << "\n";
+          ofs << l << " " << ndofs << " " << rms_error_left << " "
+              << rms_error_right << " " << rms_error_global << "\n";
+        }
+
+      // Consecutive-pair self-convergence: E_l = ||u_l - P_{l,l-1} u_{l-1}||_{M_l}
+      ofs << "# Consecutive-pair self-convergence: E_l = sqrt(E[||u_l - P u_{l-1}||^2_{M_l}])\n";
+      ofs << "# level ndofs rms_self_left rms_self_right rms_self_global\n";
+
+      for (unsigned int l = min_level + 1; l <= fine_level; ++l)
+        {
+          const double rms_self_left =
+            std::sqrt(sum_sq_self_left[l] / n_samples);
+          const double rms_self_right =
+            std::sqrt(sum_sq_self_right[l] / n_samples);
+          const double rms_self_global =
+            std::sqrt(sum_sq_self_global[l] / n_samples);
+          const auto ndofs = operators[l].get_dof_handler().n_dofs();
+
+          std::cout << "SelfConv result: level=" << l
+                    << " ndofs=" << ndofs
+                    << " rms_self_left=" << rms_self_left
+                    << " rms_self_right=" << rms_self_right
+                    << " rms_self_global=" << rms_self_global
+                    << std::endl;
+          ofs << l << " " << ndofs << " " << rms_self_left << " "
+              << rms_self_right << " " << rms_self_global << "\n";
         }
 
       ofs.close();

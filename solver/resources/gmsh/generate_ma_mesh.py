@@ -105,6 +105,7 @@ def _is_water(lon, lat):
 def generate_ma_mesh(
     mesh_size_interior=0.065,
     mesh_size_exterior=0.16,
+    mesh_size_lakes=0.02,
     ocean_buffer=0.25,
     exterior_pad=0.40,
     output_file="ma_domain.msh",
@@ -206,6 +207,34 @@ def generate_ma_mesh(
     # so they won't appear as 1D elements in the .msh file and won't
     # confuse deal.II's read_msh() (which rejects boundary ids on internal faces).
     gmsh.model.addPhysicalGroup(1, ext_lines, tag=12, name="exterior_rect")
+
+    # ── Mesh refinement around small lakes on the left side ────────────
+    # Three clusters of interior water features that need finer resolution.
+    lake_boxes = [
+        # SW lakes (MA/RI border area)
+        {"xmin": -71.42, "xmax": -71.24, "ymin": 41.70, "ymax": 42.02},
+        # NW lakes (north of MA border, near NH)
+        {"xmin": -71.42, "xmax": -71.18, "ymin": 42.70, "ymax": 42.82},
+        # S lakes (Narragansett Bay area)
+        {"xmin": -71.14, "xmax": -70.98, "ymin": 41.24, "ymax": 41.52},
+    ]
+    field_ids = []
+    for i, box in enumerate(lake_boxes):
+        fid = gmsh.model.mesh.field.add("Box")
+        gmsh.model.mesh.field.setNumber(fid, "VIn", mesh_size_lakes)
+        gmsh.model.mesh.field.setNumber(fid, "VOut", mesh_size_interior)
+        gmsh.model.mesh.field.setNumber(fid, "XMin", box["xmin"])
+        gmsh.model.mesh.field.setNumber(fid, "XMax", box["xmax"])
+        gmsh.model.mesh.field.setNumber(fid, "YMin", box["ymin"])
+        gmsh.model.mesh.field.setNumber(fid, "YMax", box["ymax"])
+        gmsh.model.mesh.field.setNumber(fid, "ZMin", -1.0)
+        gmsh.model.mesh.field.setNumber(fid, "ZMax", 1.0)
+        gmsh.model.mesh.field.setNumber(fid, "Thickness", 0.03)
+        field_ids.append(fid)
+
+    min_field = gmsh.model.mesh.field.add("Min")
+    gmsh.model.mesh.field.setNumbers(min_field, "FieldsList", field_ids)
+    gmsh.model.mesh.field.setAsBackgroundMesh(min_field)
 
     # ── Generate mesh ────────────────────────────────────────────────────
     print("Generating 2D mesh...")

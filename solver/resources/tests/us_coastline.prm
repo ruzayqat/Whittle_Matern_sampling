@@ -1,0 +1,84 @@
+# US coastline -- step-function fractional order
+# s = 0.85 on water (material_id 2,4)
+# s = 0.40 on land  (material_id 1,3)
+
+set deal.II verbose level = 0
+
+subsection CG Solver Settings
+  set Absolute tolerance = 1e-1
+  set Max iterations     = 10000
+  set Relevant tolerance = 1e-1
+  set Precondition type  = identity
+end
+
+subsection Constants
+  set kappa = 1
+  set tau   = 1
+end
+
+subsection Diffusion Function
+  set Function constants  =
+  set Function expression = 1.0
+  set Variable names      = x,y,t
+end
+
+subsection Coefficient Function
+  set Function constants  =
+  set Function expression = 1
+  set Variable names      = x,y,t
+end
+
+subsection Fractional Order Range Settings
+  set Max order            = 0.85
+  set Min order            = 0.40
+  set Use manifold order   = true
+  set Land order           = 0.40
+  set Water order          = 0.85
+  set Interior id          = 1
+  set Interior sub id      = 2
+  set Exterior id          = 3
+  set Exterior sub id      = 4
+end
+
+subsection Fractional Power Function
+  # Used by the H-matrix far-field kernel (coupling matrices).
+  # Near-field and far-field sparse matrices use material_id-based order.
+  # Set to average of land/water orders: (0.40 + 0.85) / 2 = 0.625
+  set Function constants  =
+  set Function expression = 0.625
+  set Variable names      = x,y,t
+end
+
+subsection Right Hand Side Function
+  set Function constants  =
+  set Function expression = 1.0
+  set Variable names      = x,y,t
+end
+
+subsection Quadrature Settings
+  set Quadrature order for far field = 1
+end
+
+subsection Triangulation settings
+  set Boundary mapping degree      = 1
+  set Number of global refinements = 0
+  set Domain type                  = ../resources/gshhg/us_coastline.msh
+  set Nonlocal boundary condition  = true
+end
+
+subsection HMatrix Settings
+  set Leaf size = 64
+  set Admissiblility parameter = 1.0
+  set N interpolation points = 8
+end
+
+subsection Fast Multiple Method Settings
+  set N interpolation points = 8
+  set Number of bodies per each leaf = 64
+  set Admissiblility parameter = 1.0
+end
+
+subsection Constant Order Parameters
+  set Sinc quadrature spacing = 0.5
+  set Order                   = 0.625
+end
