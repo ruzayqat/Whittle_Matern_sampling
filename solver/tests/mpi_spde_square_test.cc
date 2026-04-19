@@ -3,6 +3,7 @@
 #include <deal.II/grid/grid_in.h>
 #include <deal.II/grid/grid_out.h>
 
+#include <deal.II/lac/lapack_full_matrix.h>
 #include <deal.II/lac/sparsity_tools.h>
 
 #include <deal.II/multigrid/mg_coarse.h>
@@ -38,7 +39,8 @@ namespace
   void
   assemble_interior_mass_matrix(MPIVariableOrder<dim>          &problem,
                                 TrilinosWrappers::SparseMatrix &mass_matrix,
-                                const std::string              &region = "")
+                                const std::string              &region   = "",
+                                double                          box_half = 0.0)
   {
     const auto &dof_handler           = problem.get_dof_handler();
     const auto &fe                    = problem.get_fe();
@@ -81,6 +83,12 @@ namespace
           else if (region == "right")
             {
               in_region = (cell->center()[0] > 0.0);
+            }
+          else if (region == "box")
+            {
+              for (unsigned int d = 0; d < dim; ++d)
+                if (std::abs(cell->center()[d]) > box_half)
+                  in_region = false;
             }
           // else: region == "" means all cells, so in_region remains true
 
@@ -327,6 +335,7 @@ TEST(MPISquareTest, SolutionSelfConvergence)
           auto &rhs_coarse = rhs_by_level[l - 1];
           rhs_coarse       = 0;
           transfers.restrict_and_add(l, rhs_coarse, rhs_by_level[l]);
+          operators[l - 1].get_constraints().distribute(rhs_coarse);
         }
 
       // (c) Solve on all levels with their restricted RHS.
@@ -591,36 +600,40 @@ TEST(MPISquareTest, SolutionSelfConvergence)
 
 // ===========================================================================
 // Test 3: Covariance self-convergence  ||L^T (C_f - P C_c P^T) L||_F
-//   Deterministic test: compute C = A^{-1} M A^{-T} on two levels,
-//   interpolate coarse covariance to fine grid via prolongation matrix.
+//   Deterministic test: compute C = A^{-1} M A^{-T} on multiple levels,
+//   consecutive-pair self-convergence with mass-weighted Frobenius norm.
+//
+//   Environment variables:
+//     MIN_LEVEL  - coarsest level (default 1)
+//     MAX_LEVEL  - finest level   (default 3)
+//     DAT_FILE   - output file    (default "square_cov_conv.dat")
 // ===========================================================================
 TEST(MPISquareTest, CovarianceSelfConvergence)
 {
   const unsigned int dim = 2;
 
   // Read env vars
-  const char  *env_level    = std::getenv("LEVEL");
+  const char  *env_min      = std::getenv("MIN_LEVEL");
+  const char  *env_max      = std::getenv("MAX_LEVEL");
   const char  *env_dat_file = std::getenv("DAT_FILE");
-  unsigned int level        = env_level ? std::atoi(env_level) : 1;
-
-  const unsigned int coarse_level = level;
-  const unsigned int fine_level   = level + 1;
+  unsigned int min_level    = env_min ? std::atoi(env_min) : 1;
+  unsigned int max_level    = env_max ? std::atoi(env_max) : 3;
 
   auto prm = std::make_shared<TestParameters<dim>>();
   prm->initialize(RESOURCE_DIR "/tests/mpi_spde_square_test.prm",
                   RESOURCE_DIR "/tests/used_mpi_spde_square_cov_conv.prm");
 
-  // Build both levels
-  MGLevelObject<MPIVariableOrder<dim>> operators(coarse_level, fine_level, prm);
+  // Build all levels
+  MGLevelObject<MPIVariableOrder<dim>> operators(min_level, max_level, prm);
 
-  const auto        &mpi_comm = operators[fine_level].get_mpi_communicator();
+  const auto        &mpi_comm = operators[max_level].get_mpi_communicator();
   const unsigned int rank     = Utilities::MPI::this_mpi_process(mpi_comm);
 
   if (rank == 0)
-    std::cout << "CovarianceSelfConvergence (square): coarse_level="
-              << coarse_level << " fine_level=" << fine_level << std::endl;
+    std::cout << "CovarianceSelfConvergence (square): levels=" << min_level
+              << ".." << max_level << std::endl;
 
-  for (int l = fine_level; l >= static_cast<int>(coarse_level); --l)
+  for (int l = max_level; l >= static_cast<int>(min_level); --l)
     {
       prm->triangulation_parameters.n_global_refinements = l;
       operators[l].make_grid();
@@ -637,142 +650,354 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
   MGSimplexNestedTransfer<dim> transfers;
   transfers.build(operators);
 
-  // Assemble interior mass matrix on fine level
-  TrilinosWrappers::SparseMatrix fine_mass;
-  assemble_interior_mass_matrix(operators[fine_level], fine_mass);
-
   // -----------------------------------------------------------------
-  // Compute covariance matrix C = A^{-1} M A^{-T} on each level.
-  // Since A is symmetric: C = A^{-1} M A^{-1}.
-  // Strategy: for each basis vector e_i, compute M e_i, then solve
-  //   A z_i = M e_i, giving z_i = A^{-1} M e_i (column i of C).
+  // Helper: gather a distributed sparse matrix to a dense matrix
+  // on rank 0 via column-by-column vmult.  All ranks must participate.
   // -----------------------------------------------------------------
+  auto sparse_to_dense =
+    [&](const TrilinosWrappers::SparseMatrix &sparse,
+        const unsigned int                    n,
+        const IndexSet &owned) -> LAPACKFullMatrix<double> {
+    LAPACKFullMatrix<double> dense(n, n);
+    TrilinosWrappers::MPI::Vector e(owned, mpi_comm);
+    TrilinosWrappers::MPI::Vector col_out(owned, mpi_comm);
 
-  // Lambda to compute dense covariance on a given level
-  auto compute_covariance = [&](const unsigned int lvl) -> FullMatrix<double> {
-    auto       &prob   = operators[lvl];
-    const auto &dh     = prob.get_dof_handler();
-    const auto &owned  = prob.get_locally_owned_dofs();
-    const auto  n_dofs = dh.n_dofs();
+    IndexSet all(n);
+    all.add_range(0, n);
+    TrilinosWrappers::MPI::Vector col_gathered(all, mpi_comm);
 
-    // Assemble mass matrix on this level (all interior cells)
-    TrilinosWrappers::SparseMatrix lvl_mass;
-    assemble_interior_mass_matrix(prob, lvl_mass);
-
-    TrilinosWrappers::MPI::Vector e_i(owned, mpi_comm);
-    TrilinosWrappers::MPI::Vector Me_i(owned, mpi_comm);
-
-    // Gather columns of C into a dense matrix (on rank 0)
-    FullMatrix<double> C(n_dofs, n_dofs);
-
-    for (unsigned int i = 0; i < n_dofs; ++i)
+    for (unsigned int j = 0; j < n; ++j)
       {
-        // e_i = unit vector
-        e_i = 0;
-        if (owned.is_element(i))
-          e_i[i] = 1.0;
-        e_i.compress(VectorOperation::insert);
+        e = 0;
+        if (owned.is_element(j))
+          e[j] = 1.0;
+        e.compress(VectorOperation::insert);
 
-        // Me_i = M * e_i
-        Me_i = 0;
-        lvl_mass.vmult(Me_i, e_i);
-
-        // Solve A z = Me_i  =>  z = A^{-1} M e_i
-        prob.get_rhs()      = Me_i;
-        prob.get_solution() = 0;
-        prob.solve();
-
-        // Gather solution to all processes
-        TrilinosWrappers::MPI::Vector z_full(prob.get_locally_owned_dofs(),
-                                             mpi_comm);
-        z_full = prob.get_solution();
-
-        // Collect on rank 0
-        IndexSet all_dofs(n_dofs);
-        all_dofs.add_range(0, n_dofs);
-        TrilinosWrappers::MPI::Vector z_gathered(all_dofs, mpi_comm);
-        z_gathered = z_full;
+        col_out = 0;
+        sparse.vmult(col_out, e);
+        col_gathered = col_out;
 
         if (rank == 0)
-          for (unsigned int j = 0; j < n_dofs; ++j)
-            C(j, i) = z_gathered[j];
+          for (unsigned int i = 0; i < n; ++i)
+            dense(i, j) = col_gathered[i];
       }
-
-    return C;
+    return dense;
   };
 
-  if (rank == 0)
-    std::cout << "  Computing covariance on coarse level..." << std::endl;
-  FullMatrix<double> C_coarse = compute_covariance(coarse_level);
-
-  if (rank == 0)
-    std::cout << "  Computing covariance on fine level..." << std::endl;
-  FullMatrix<double> C_fine = compute_covariance(fine_level);
-
   // -----------------------------------------------------------------
-  // Interpolate coarse covariance to fine grid: C_proj = P C_c P^T
+  // Compute covariance C = A^{-1} M A^{-T} = G M G^T  (G = A^{-1})
+  //
+  // Steps per level:
+  //   1. Build dense A via operator vmult on unit vectors (all ranks)
+  //   2. Build dense M from sparse interior mass (all ranks)
+  //   3. On rank 0: invert A → G, compute C = G M G^T
   // -----------------------------------------------------------------
+  std::map<unsigned int, LAPACKFullMatrix<double>> C_by_level;
+  std::map<unsigned int, LAPACKFullMatrix<double>> M_by_level;
+  std::map<unsigned int, std::vector<Point<dim>>>  dof_coords_by_level;
 
-  const unsigned int n_fine = operators[fine_level].get_dof_handler().n_dofs();
-  const unsigned int n_coarse =
-    operators[coarse_level].get_dof_handler().n_dofs();
+  for (unsigned int l = min_level; l <= max_level; ++l)
+    {
+      auto       &prob  = operators[l];
+      const auto &dh    = prob.get_dof_handler();
+      const auto &owned = prob.get_locally_owned_dofs();
+      const auto  n     = dh.n_dofs();
 
-  // Get the prolongation matrix P (fine_dofs x coarse_dofs) as dense on rank 0
-  const auto &fine_owned   = operators[fine_level].get_locally_owned_dofs();
-  const auto &coarse_owned = operators[coarse_level].get_locally_owned_dofs();
+      if (rank == 0)
+        std::cout << "  Level " << l << ": building dense A (" << n << " x "
+                  << n << ") ..." << std::endl;
 
-  FullMatrix<double> P_dense(n_fine, n_coarse);
-  {
-    TrilinosWrappers::MPI::Vector e_c(coarse_owned, mpi_comm);
-    TrilinosWrappers::MPI::Vector p_col(fine_owned, mpi_comm);
-
-    IndexSet all_fine(n_fine);
-    all_fine.add_range(0, n_fine);
-    TrilinosWrappers::MPI::Vector p_col_gathered(all_fine, mpi_comm);
-
-    for (unsigned int j = 0; j < n_coarse; ++j)
+      // --- Gather DOF coordinates to rank 0 ---
       {
-        e_c = 0;
-        if (coarse_owned.is_element(j))
-          e_c[j] = 1.0;
-        e_c.compress(VectorOperation::insert);
+        auto local_map =
+          DoFTools::map_dofs_to_support_points(prob.get_fe_mapping(), dh);
+        // Each rank has locally relevant DOFs; flatten owned subset
+        std::vector<double> local_flat(n * dim, 0.0);
+        for (const auto &[dof, pt] : local_map)
+          if (owned.is_element(dof))
+            for (unsigned int d = 0; d < dim; ++d)
+              local_flat[dof * dim + d] = pt[d];
 
-        p_col = 0;
-        transfers.prolongate(fine_level, p_col, e_c);
-
-        p_col_gathered = p_col;
+        std::vector<double> global_flat(n * dim, 0.0);
+        MPI_Reduce(local_flat.data(),
+                   global_flat.data(),
+                   n * dim,
+                   MPI_DOUBLE,
+                   MPI_SUM,
+                   0,
+                   mpi_comm);
 
         if (rank == 0)
-          for (unsigned int i = 0; i < n_fine; ++i)
-            P_dense(i, j) = p_col_gathered[i];
+          {
+            std::vector<Point<dim>> pts(n);
+            for (unsigned int i = 0; i < n; ++i)
+              for (unsigned int d = 0; d < dim; ++d)
+                pts[i][d] = global_flat[i * dim + d];
+            dof_coords_by_level[l] = std::move(pts);
+          }
       }
-  }
 
-  // Compute Frobenius-norm error on rank 0
-  double frob_error = 0.0;
+      // --- Build dense operator A via vmult on unit vectors ---
+      LAPACKFullMatrix<double>      A_dense(n, n);
+      TrilinosWrappers::MPI::Vector e(owned, mpi_comm);
+      TrilinosWrappers::MPI::Vector Ae(owned, mpi_comm);
+      IndexSet                      all(n);
+      all.add_range(0, n);
+      TrilinosWrappers::MPI::Vector col_gathered(all, mpi_comm);
+
+      for (unsigned int j = 0; j < n; ++j)
+        {
+          e = 0;
+          if (owned.is_element(j))
+            e[j] = 1.0;
+          e.compress(VectorOperation::insert);
+
+          Ae = 0;
+          prob.vmult(Ae, e);
+          col_gathered = Ae;
+
+          if (rank == 0)
+            for (unsigned int i = 0; i < n; ++i)
+              A_dense(i, j) = col_gathered[i];
+        }
+
+      // Fix constrained DOFs: set diagonal to 1 (vmult zeros their rows/cols)
+      if (rank == 0)
+        {
+          for (unsigned int j = 0; j < n; ++j)
+            if (std::abs(A_dense(j, j)) < 1e-15)
+              A_dense(j, j) = 1.0;
+        }
+
+      // --- Build dense interior mass matrix ---
+      if (rank == 0)
+        std::cout << "    Building dense M ..." << std::endl;
+
+      TrilinosWrappers::SparseMatrix mass_sparse;
+      assemble_interior_mass_matrix(prob, mass_sparse);
+      LAPACKFullMatrix<double> M_dense =
+        sparse_to_dense(mass_sparse, n, owned);
+
+      // --- Compute C = G M G^T on rank 0 ---
+      if (rank == 0)
+        {
+          std::cout << "    Inverting A ..." << std::endl;
+          A_dense.invert(); // A_dense now holds G = A^{-1}
+
+          std::cout << "    Computing C = G M G^T ..." << std::endl;
+          LAPACKFullMatrix<double> GM(n, n);
+          A_dense.mmult(GM, M_dense); // GM = G * M
+          LAPACKFullMatrix<double> C(n, n);
+          GM.mTmult(C, A_dense); // C = GM * G^T = G M G^T
+
+          C_by_level[l] = std::move(C);
+          M_by_level[l] = std::move(M_dense);
+          std::cout << "    Done." << std::endl;
+        }
+    }
+
+  // -----------------------------------------------------------------
+  // Consecutive-pair self-convergence: for each pair (l, l+1),
+  //   delta = C_{l+1} - P C_l P^T
+  //   For a region R, extract DOF indices idx in R, then:
+  //     M_sub = M_global[idx, idx],  DC_sub = delta[idx, idx]
+  //     L_sub = chol(M_sub),  err = ||L_sub^T DC_sub L_sub||_F
+  // -----------------------------------------------------------------
+  struct PairResult
+  {
+    unsigned int fine_level;
+    unsigned int n_fine;
+    double       err_global;
+    double       err_left;
+    double       err_right;
+    double       err_box05;
+  };
+  std::vector<PairResult> results;
+
+  for (unsigned int l = min_level + 1; l <= max_level; ++l)
+    {
+      const unsigned int n_fine =
+        operators[l].get_dof_handler().n_dofs();
+      const unsigned int n_coarse =
+        operators[l - 1].get_dof_handler().n_dofs();
+      const auto &fine_owned   = operators[l].get_locally_owned_dofs();
+      const auto &coarse_owned = operators[l - 1].get_locally_owned_dofs();
+
+      if (rank == 0)
+        std::cout << "  Pair (" << l - 1 << "," << l
+                  << "): building dense P ..." << std::endl;
+
+      // --- Build dense prolongation P (all ranks) ---
+      LAPACKFullMatrix<double>      P(n_fine, n_coarse);
+      TrilinosWrappers::MPI::Vector e_c(coarse_owned, mpi_comm);
+      TrilinosWrappers::MPI::Vector Pe(fine_owned, mpi_comm);
+      IndexSet                      all_fine(n_fine);
+      all_fine.add_range(0, n_fine);
+      TrilinosWrappers::MPI::Vector Pe_gathered(all_fine, mpi_comm);
+
+      for (unsigned int j = 0; j < n_coarse; ++j)
+        {
+          e_c = 0;
+          if (coarse_owned.is_element(j))
+            e_c[j] = 1.0;
+          e_c.compress(VectorOperation::insert);
+
+          Pe = 0;
+          transfers.prolongate(l, Pe, e_c);
+          Pe_gathered = Pe;
+
+          if (rank == 0)
+            for (unsigned int i = 0; i < n_fine; ++i)
+              P(i, j) = Pe_gathered[i];
+        }
+
+      // --- Compute errors on rank 0 ---
+      if (rank == 0)
+        {
+          std::cout << "    Computing delta ..." << std::endl;
+
+          // C_proj = P * C_coarse * P^T
+          LAPACKFullMatrix<double> PC(n_fine, n_coarse);
+          P.mmult(PC, C_by_level[l - 1]); // PC = P * C_c
+          LAPACKFullMatrix<double> PCP(n_fine, n_fine);
+          PC.mTmult(PCP, P); // PCP = PC * P^T
+
+          // delta = C_fine - PCP  (full size n_fine x n_fine)
+          FullMatrix<double> delta(n_fine, n_fine);
+          for (unsigned int i = 0; i < n_fine; ++i)
+            for (unsigned int j = 0; j < n_fine; ++j)
+              delta(i, j) = C_by_level[l](i, j) - PCP(i, j);
+
+          // --- Sub-block Cholesky-weighted Frobenius norm ---
+          // For a set of DOF indices idx, extract sub-blocks:
+          //   M_sub = M_global[idx, idx],  DC_sub = delta[idx, idx]
+          //   L_sub = chol(M_sub, 'lower')
+          //   err   = || L_sub^T * DC_sub * L_sub ||_F
+          const auto &M_fine = M_by_level[l];
+          const auto &pts    = dof_coords_by_level[l];
+
+          auto subblock_frob =
+            [&](const std::vector<unsigned int> &idx) -> double {
+            const unsigned int m = idx.size();
+            LAPACKFullMatrix<double> M_sub(m, m);
+            LAPACKFullMatrix<double> DC_sub(m, m);
+            for (unsigned int a = 0; a < m; ++a)
+              for (unsigned int b = 0; b < m; ++b)
+                {
+                  M_sub(a, b)  = M_fine(idx[a], idx[b]);
+                  DC_sub(a, b) = delta(idx[a], idx[b]);
+                }
+            // Cholesky: M_sub = L L^T
+            M_sub.compute_cholesky_factorization();
+            // Solve L X = DC_sub  →  X = L^{-1} DC_sub
+            // Then W = X^T L  is not directly available.
+            // Instead use: ||L^T DC L||_F^2 = tr(M DC M DC)
+            // with the sub-block M and DC.
+            // B_sub = M_sub * DC_sub via BLAS (M_sub is in factored state,
+            //   so we rebuild it).
+            // Actually simpler: rebuild M_sub, use mmult.
+            LAPACKFullMatrix<double> M_sub2(m, m);
+            for (unsigned int a = 0; a < m; ++a)
+              for (unsigned int b = 0; b < m; ++b)
+                M_sub2(a, b) = M_fine(idx[a], idx[b]);
+            LAPACKFullMatrix<double> B(m, m);
+            M_sub2.mmult(B, DC_sub);
+            double trace = 0.0;
+            for (unsigned int a = 0; a < m; ++a)
+              for (unsigned int b = 0; b < m; ++b)
+                trace += B(a, b) * B(b, a);
+            return std::sqrt(std::max(trace, 0.0));
+          };
+
+          // Build index sets for each region
+          std::vector<unsigned int> idx_all, idx_left, idx_right, idx_box;
+          for (unsigned int i = 0; i < n_fine; ++i)
+            {
+              // Skip boundary / constrained DOFs (M diagonal ~ 0)
+              if (M_fine(i, i) < 1e-15)
+                continue;
+              idx_all.push_back(i);
+              if (pts[i][0] <= 0.0)
+                idx_left.push_back(i);
+              if (pts[i][0] > 0.0)
+                idx_right.push_back(i);
+              bool in_box = true;
+              for (unsigned int d = 0; d < dim; ++d)
+                if (std::abs(pts[i][d]) > 0.5)
+                  in_box = false;
+              if (in_box)
+                idx_box.push_back(i);
+            }
+
+          std::cout << "    n_all=" << idx_all.size()
+                    << " n_left=" << idx_left.size()
+                    << " n_right=" << idx_right.size()
+                    << " n_box=" << idx_box.size() << std::endl;
+
+          PairResult pr;
+          pr.fine_level  = l;
+          pr.n_fine      = n_fine;
+          pr.err_global  = subblock_frob(idx_all);
+          pr.err_left    = subblock_frob(idx_left);
+          pr.err_right   = subblock_frob(idx_right);
+          pr.err_box05   = subblock_frob(idx_box);
+          results.push_back(pr);
+
+          std::cout << "  CovSelfConv pair (" << l - 1 << "," << l
+                    << "): ndofs=" << n_fine
+                    << " err_global=" << pr.err_global
+                    << " err_left=" << pr.err_left
+                    << " err_right=" << pr.err_right
+                    << " err_box05=" << pr.err_box05 << std::endl;
+        }
+    }
+
+  // -----------------------------------------------------------------
+  // Output results and rates
+  // -----------------------------------------------------------------
   if (rank == 0)
     {
-      // C_proj = P * C_coarse * P^T
-      FullMatrix<double> PC(n_fine, n_coarse);
-      P_dense.mmult(PC, C_coarse); // PC = P * C_coarse
-      FullMatrix<double> PCP(n_fine, n_fine);
-      PC.mTmult(PCP, P_dense); // PCP = PC * P^T = P C_c P^T
-
-      // delta = C_fine - P C_c P^T
-      FullMatrix<double> delta(n_fine, n_fine);
-      delta.copy_from(C_fine);
-      delta.add(-1.0, PCP);
-
-      frob_error = delta.frobenius_norm();
-
-      std::cout << "CovarianceSelfConvergence: ndofs_fine=" << n_fine
-                << " ||C_f - P C_c P^T||_F=" << frob_error << std::endl;
-
-      // Append to .dat file
       std::string dat_path =
         env_dat_file ? std::string(env_dat_file) : "square_cov_conv.dat";
       std::ofstream ofs(dat_path, std::ios::app);
-      ofs << n_fine << " " << frob_error << "\n";
+
+      ofs << "# Covariance self-convergence: "
+             "||L^T (C_f - P C_c P^T) L||_F\n";
+      ofs << "# pair_fine ndofs err_global err_left err_right err_box05\n";
+      for (const auto &pr : results)
+        ofs << pr.fine_level << " " << pr.n_fine << " " << pr.err_global
+            << " " << pr.err_left << " " << pr.err_right << " "
+            << pr.err_box05 << "\n";
+
+      // Consecutive-pair rates
+      if (results.size() > 1)
+        {
+          ofs << "# Rates (consecutive-pair log2 ratio)\n";
+          ofs << "# pair_fine rate_global rate_left rate_right rate_box05\n";
+          for (size_t i = 1; i < results.size(); ++i)
+            {
+              double rg =
+                -std::log(results[i].err_global / results[i - 1].err_global) /
+                std::log(2.0);
+              double rl =
+                -std::log(results[i].err_left / results[i - 1].err_left) /
+                std::log(2.0);
+              double rr =
+                -std::log(results[i].err_right / results[i - 1].err_right) /
+                std::log(2.0);
+              double rb =
+                -std::log(results[i].err_box05 / results[i - 1].err_box05) /
+                std::log(2.0);
+              ofs << results[i].fine_level << " " << rg << " " << rl << " "
+                  << rr << " " << rb << "\n";
+
+              std::cout << "  CovRate pair=(" << results[i].fine_level - 1
+                        << "," << results[i].fine_level
+                        << "): global=" << rg << " left=" << rl
+                        << " right=" << rr << " box05=" << rb << std::endl;
+            }
+        }
+
       ofs.close();
     }
 

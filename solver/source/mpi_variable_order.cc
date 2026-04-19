@@ -1801,8 +1801,7 @@ MGSimplexNestedTransfer<dim>::build(
                           r_indices[i],
                           c_indices[j],
                           cell_prolongation_matrix(i, j));
-                        if (abs(cell_prolongation_matrix(i, j) - 1.) < 1e-12)
-                          restriction_matrices[level - min_level]->set(
+                        restriction_matrices[level - min_level]->set(
                             c_indices[j],
                             r_indices[i],
                             cell_prolongation_matrix(i, j));

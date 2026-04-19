@@ -8,16 +8,16 @@ prefix = f"sol_conv_s{s_left:.2f}_s{s_right:.2f}_L{n_levels}"
 # ---- Reference-based errors (each level vs level 5) ----
 ref_levels = np.array([1, 2, 3, 4])
 ref_ndofs  = np.array([545, 2113, 8321, 33025])
-ref_left   = np.array([0.499923, 0.495116, 0.47656, 0.398706])
-ref_right  = np.array([0.339521, 0.337167, 0.325493, 0.272423])
-ref_global = np.array([0.604315, 0.599017, 0.577109, 0.482889])
+ref_left   = np.array([0.190147, 0.133299, 0.090927, 0.0564535])
+ref_right  = np.array([0.070636, 0.0405957, 0.0227368, 0.0116862])
+ref_global = np.array([0.202843, 0.139344, 0.0937266, 0.0576504])
 
 # ---- Consecutive-pair self-convergence ----
 self_levels = np.array([2, 3, 4, 5])
 self_ndofs  = np.array([2113, 8321, 33025, 131585])
-self_left   = np.array([0.0416004, 0.0797131, 0.151362, 0.398706])
-self_right  = np.array([0.0250584, 0.0512415, 0.104196, 0.272423])
-self_global = np.array([0.0485646, 0.0947622, 0.183759, 0.482889])
+self_left   = np.array([0.157704, 0.11228, 0.0796551, 0.0564535])
+self_right  = np.array([0.0618204, 0.0354635, 0.0203404, 0.0116862])
+self_global = np.array([0.169388, 0.117747, 0.0822111, 0.0576504])
 
 # Self-convergence rates: r_l = (log(E_l) - log(E_{l+1})) / (0.5 * log(N_{l+1}/N_l))
 def self_conv_rates(E, N):

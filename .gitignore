@@ -6,8 +6,12 @@ thrust/.DS_Store
 h2opus/.DS_Store
 
 # Generated runtime/postprocessing artifacts
+solution_*.vtu
+solution_*.pvtu
 mpi_grid_*.vtu
 mpi_grid_*.pvtu
+grid_ma.vtk
+solver/resources/gshhg/
 solver/resources/latex/mpi_grid_*.vtu
 solver/resources/latex/mpi_grid_*.pvtu
 solver/resources/latex/*.synctex.gz
