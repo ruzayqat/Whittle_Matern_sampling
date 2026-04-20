@@ -52,6 +52,16 @@ include_directories(${THRUST_DIR})
 FIND_PACKAGE(Gmsh REQUIRED)
 include_directories(${GMSH_INCLUDE_DIR})
 
+# MKL headers (runtime threading controlled via mkl_set_num_threads)
+set(MKL_INCLUDE_DIR "$ENV{MKLROOT}/include" CACHE PATH "MKL include directory")
+if(NOT EXISTS "${MKL_INCLUDE_DIR}/mkl_service.h")
+    set(MKL_INCLUDE_DIR "/opt/intel/oneapi/mkl/2024.1/include")
+endif()
+if(EXISTS "${MKL_INCLUDE_DIR}/mkl_service.h")
+    include_directories(${MKL_INCLUDE_DIR})
+    message(STATUS "MKL headers at ${MKL_INCLUDE_DIR}")
+endif()
+
 # find Eigen
 find_package(Eigen3 3.3 REQUIRED NO_MODULE
     HINTS ${EIGEN3_ROOT} ${EIGEN3_DIR}

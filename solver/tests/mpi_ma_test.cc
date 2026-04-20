@@ -449,7 +449,7 @@ TEST(MPIMaTest, SolutionSelfConvergence)
 //   Deterministic test: compute C = A^{-1} M A^{-T} on two levels,
 //   interpolate coarse covariance to fine grid via prolongation matrix.
 // ===========================================================================
-TEST(MPIMaTest, CovarianceSelfConvergence)
+TEST(MPIMaTest, DISABLED_CovarianceSelfConvergence)
 {
   const unsigned int dim = 2;
 

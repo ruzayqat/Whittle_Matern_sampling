@@ -16,8 +16,20 @@
 #include <gsl/gsl_sf_bessel.h>
 #include <gsl/gsl_sf_gamma.h>
 #include <gtest/gtest.h>
+#include <mkl_service.h>
+#include <omp.h>
 
+#include <chrono>
 #include <map>
+
+// Direct LAPACK prototypes for inversion with optimal workspace
+extern "C"
+{
+  void dgetrf_(const int *m, const int *n, double *a, const int *lda,
+               int *ipiv, int *info);
+  void dgetri_(const int *n, double *a, const int *lda, const int *ipiv,
+               double *work, const int *lwork, int *info);
+}
 
 #include "FractionalVO/MGSmootherPrimitive.h"
 #include "FractionalVO/dealii_utilities.h"
@@ -612,6 +624,11 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
 {
   const unsigned int dim = 2;
 
+  // Keep H2Opus / MPI phases single-threaded; we raise thread count
+  // only inside the rank-0 dense block.
+  omp_set_num_threads(1);
+  mkl_set_num_threads(1);
+
   // Read env vars
   const char  *env_min      = std::getenv("MIN_LEVEL");
   const char  *env_max      = std::getenv("MAX_LEVEL");
@@ -781,18 +798,70 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
       // --- Compute C = G M G^T on rank 0 ---
       if (rank == 0)
         {
+          const char *env_threads = std::getenv("DENSE_THREADS");
+          const int   mkl_threads = env_threads ? std::atoi(env_threads) : 52;
+          omp_set_num_threads(mkl_threads);
+          mkl_set_num_threads(mkl_threads);
+          std::cout << "    Using " << mkl_threads
+                    << " threads (omp_get_max=" << omp_get_max_threads()
+                    << " mkl_get_max=" << mkl_get_max_threads()
+                    << ") for dense ops" << std::endl;
+
+          auto t0 = std::chrono::steady_clock::now();
           std::cout << "    Inverting A ..." << std::endl;
-          A_dense.invert(); // A_dense now holds G = A^{-1}
+          {
+            // Bypass deal.II's invert() which uses LWORK=N (unblocked,
+            // extremely slow for large N).  Call dgetrf + dgetri directly
+            // with optimal workspace.
+            const int          nn = static_cast<int>(n);
+            double            *vals = &A_dense(0, 0);
+            std::vector<int>   ipiv(nn);
+            int                info = 0;
+
+            dgetrf_(&nn, &nn, vals, &nn, ipiv.data(), &info);
+            Assert(info == 0,
+                   dealii::ExcMessage("dgetrf failed, info=" +
+                                      std::to_string(info)));
+
+            // Query optimal workspace
+            double work_query = 0;
+            int    lwork      = -1;
+            dgetri_(&nn, vals, &nn, ipiv.data(), &work_query, &lwork,
+                    &info);
+            lwork = static_cast<int>(work_query);
+            std::cout << "    dgetri optimal LWORK=" << lwork
+                      << " (N=" << nn << ", ratio=" << lwork / nn << ")"
+                      << std::endl;
+
+            std::vector<double> work(lwork);
+            dgetri_(&nn, vals, &nn, ipiv.data(), work.data(), &lwork,
+                    &info);
+            Assert(info == 0,
+                   dealii::ExcMessage("dgetri failed, info=" +
+                                      std::to_string(info)));
+          }
+          auto t1 = std::chrono::steady_clock::now();
 
           std::cout << "    Computing C = G M G^T ..." << std::endl;
           LAPACKFullMatrix<double> GM(n, n);
           A_dense.mmult(GM, M_dense); // GM = G * M
           LAPACKFullMatrix<double> C(n, n);
           GM.mTmult(C, A_dense); // C = GM * G^T = G M G^T
+          auto t2 = std::chrono::steady_clock::now();
 
           C_by_level[l] = std::move(C);
           M_by_level[l] = std::move(M_dense);
-          std::cout << "    Done." << std::endl;
+
+          const double inv_s =
+            std::chrono::duration<double>(t1 - t0).count();
+          const double mul_s =
+            std::chrono::duration<double>(t2 - t1).count();
+          std::cout << "    Done. invert=" << inv_s << "s  multiply="
+                    << mul_s << "s  total=" << inv_s + mul_s << "s"
+                    << std::endl;
+
+          omp_set_num_threads(1);
+          mkl_set_num_threads(1);
         }
     }
 

@@ -22,7 +22,9 @@ MPIRUN="$OMPI/bin/mpirun"
 
 # ── MKL ──────────────────────────────────────────────────────────────────
 MKL_DIR=/opt/intel/oneapi/mkl/2024.1/lib
-export LD_PRELOAD="$MKL_DIR/libmkl_core.so:$MKL_DIR/libmkl_sequential.so:$MKL_DIR/libmkl_gf_lp64.so"
+export LD_PRELOAD="$MKL_DIR/libmkl_core.so:$MKL_DIR/libmkl_gnu_thread.so:$MKL_DIR/libmkl_gf_lp64.so"
+export MKL_NUM_THREADS=1
+export OMP_NUM_THREADS=1
 
 # ── Arguments ────────────────────────────────────────────────────────────
 PRM_FILE="${1:-$SCRIPT_DIR/resources/tests/us_coastline.prm}"
