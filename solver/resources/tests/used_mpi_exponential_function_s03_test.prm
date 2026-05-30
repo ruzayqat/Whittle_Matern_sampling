@@ -1,0 +1,1004 @@
+# Parameter file generated with 
+# DEAL_II_PACKAGE_VERSION = 9.7.1
+# Listing of Parameters
+# ---------------------
+# Comma-separated user_index values that define per-user-index fractional
+# power subsections.
+set Fractional power user_index list =
+set deal.II verbose level            = 0
+
+
+subsection CG Solver Settings
+  set Absolute tolerance = 1e-7     # default: 1e-20
+  set Max iterations     = 10000
+  set Precondition type  = identity
+  set Print iterations   = false
+  set Relevant tolerance = 0.0001
+  set Solver type        = cg
+end
+
+
+subsection Coefficient Function
+  # Sometimes it is convenient to use symbolic constants in the expression
+  # that describes the function, rather than having to use its numeric value
+  # everywhere the constant appears. These values can be defined using this
+  # parameter, in the form `var1=value1, var2=value2, ...'.
+  #
+  # A typical example would be to set this runtime parameter to
+  # `pi=3.1415926536' and then use `pi' in the expression of the actual
+  # formula. (That said, for convenience this class actually defines both `pi'
+  # and `Pi' by default, but you get the idea.)
+  set Function constants  = s = 0.3, dim = 2 # default: 
+
+  # The formula that denotes the function you want to evaluate for particular
+  # values of the independent variables. This expression may contain any of
+  # the usual operations such as addition or multiplication, as well as all of
+  # the common functions such as `sin' or `cos'. In addition, it may contain
+  # expressions like `if(x>0, 1, -1)' where the expression evaluates to the
+  # second argument if the first argument is true, and to the third argument
+  # otherwise. For a full overview of possible expressions accepted see the
+  # documentation of the muparser library at http://muparser.beltoforion.de/.
+  #
+  # If the function you are describing represents a vector-valued function
+  # with multiple components, then separate the expressions for individual
+  # components by a semicolon.
+  set Function expression = 1                # default: 0; 0
+
+  # The names of the variables as they will be used in the function, separated
+  # by commas. By default, the names of variables at which the function will
+  # be evaluated are `x' (in 1d), `x,y' (in 2d) or `x,y,z' (in 3d) for spatial
+  # coordinates and `t' for time. You can then use these variable names in
+  # your function expression and they will be replaced by the values of these
+  # variables at which the function is currently evaluated. However, you can
+  # also choose a different set of names for the independent variables at
+  # which to evaluate your function expression. For example, if you work in
+  # spherical coordinates, you may wish to set this input parameter to
+  # `r,phi,theta,t' and then use these variable names in your function
+  # expression.
+  set Variable names      = x,y,t
+end
+
+
+subsection Constant Order Parameters
+  set Order                   = 0.5
+  set Sinc quadrature spacing = 0.5
+end
+
+
+subsection Constants
+  # controls the corelation range of the random field W
+  set kappa = 10 # default: 1
+
+  # parameter related to the variance of solution u
+  set tau   = 1
+end
+
+
+subsection Diffusion Function
+  # Sometimes it is convenient to use symbolic constants in the expression
+  # that describes the function, rather than having to use its numeric value
+  # everywhere the constant appears. These values can be defined using this
+  # parameter, in the form `var1=value1, var2=value2, ...'.
+  #
+  # A typical example would be to set this runtime parameter to
+  # `pi=3.1415926536' and then use `pi' in the expression of the actual
+  # formula. (That said, for convenience this class actually defines both `pi'
+  # and `Pi' by default, but you get the idea.)
+  set Function constants  =
+
+  # The formula that denotes the function you want to evaluate for particular
+  # values of the independent variables. This expression may contain any of
+  # the usual operations such as addition or multiplication, as well as all of
+  # the common functions such as `sin' or `cos'. In addition, it may contain
+  # expressions like `if(x>0, 1, -1)' where the expression evaluates to the
+  # second argument if the first argument is true, and to the third argument
+  # otherwise. For a full overview of possible expressions accepted see the
+  # documentation of the muparser library at http://muparser.beltoforion.de/.
+  #
+  # If the function you are describing represents a vector-valued function
+  # with multiple components, then separate the expressions for individual
+  # components by a semicolon.
+  set Function expression = 1.0   # default: 0; 0
+
+  # The names of the variables as they will be used in the function, separated
+  # by commas. By default, the names of variables at which the function will
+  # be evaluated are `x' (in 1d), `x,y' (in 2d) or `x,y,z' (in 3d) for spatial
+  # coordinates and `t' for time. You can then use these variable names in
+  # your function expression and they will be replaced by the values of these
+  # variables at which the function is currently evaluated. However, you can
+  # also choose a different set of names for the independent variables at
+  # which to evaluate your function expression. For example, if you work in
+  # spherical coordinates, you may wish to set this input parameter to
+  # `r,phi,theta,t' and then use these variable names in your function
+  # expression.
+  set Variable names      = x,y,t
+end
+
+
+subsection Fast Multiple Method Settings
+  # The parameter to control the criteria for the two clusters
+  set Admissiblility parameter       = 0.8 # default: 1
+
+  # Number of points to interpolate the kernel at each direction.
+  set N interpolation points         = 10  # default: 8
+  set Number of bodies per each leaf = 64  # default: 400
+end
+
+
+subsection Fractional Order Range Settings
+  set Max order = 0.3 # default: 0.9
+  set Min order = 0.3 # default: 0.5
+end
+
+
+subsection Fractional Power Derivative Function
+  # Sometimes it is convenient to use symbolic constants in the expression
+  # that describes the function, rather than having to use its numeric value
+  # everywhere the constant appears. These values can be defined using this
+  # parameter, in the form `var1=value1, var2=value2, ...'.
+  #
+  # A typical example would be to set this runtime parameter to
+  # `pi=3.1415926536' and then use `pi' in the expression of the actual
+  # formula. (That said, for convenience this class actually defines both `pi'
+  # and `Pi' by default, but you get the idea.)
+  set Function constants  =
+
+  # The formula that denotes the function you want to evaluate for particular
+  # values of the independent variables. This expression may contain any of
+  # the usual operations such as addition or multiplication, as well as all of
+  # the common functions such as `sin' or `cos'. In addition, it may contain
+  # expressions like `if(x>0, 1, -1)' where the expression evaluates to the
+  # second argument if the first argument is true, and to the third argument
+  # otherwise. For a full overview of possible expressions accepted see the
+  # documentation of the muparser library at http://muparser.beltoforion.de/.
+  #
+  # If the function you are describing represents a vector-valued function
+  # with multiple components, then separate the expressions for individual
+  # components by a semicolon.
+  set Function expression = 0; 0
+
+  # The names of the variables as they will be used in the function, separated
+  # by commas. By default, the names of variables at which the function will
+  # be evaluated are `x' (in 1d), `x,y' (in 2d) or `x,y,z' (in 3d) for spatial
+  # coordinates and `t' for time. You can then use these variable names in
+  # your function expression and they will be replaced by the values of these
+  # variables at which the function is currently evaluated. However, you can
+  # also choose a different set of names for the independent variables at
+  # which to evaluate your function expression. For example, if you work in
+  # spherical coordinates, you may wish to set this input parameter to
+  # `r,phi,theta,t' and then use these variable names in your function
+  # expression.
+  set Variable names      = x,y,t
+end
+
+
+subsection Fractional Power Function
+  # Sometimes it is convenient to use symbolic constants in the expression
+  # that describes the function, rather than having to use its numeric value
+  # everywhere the constant appears. These values can be defined using this
+  # parameter, in the form `var1=value1, var2=value2, ...'.
+  #
+  # A typical example would be to set this runtime parameter to
+  # `pi=3.1415926536' and then use `pi' in the expression of the actual
+  # formula. (That said, for convenience this class actually defines both `pi'
+  # and `Pi' by default, but you get the idea.)
+  set Function constants  =
+
+  # The formula that denotes the function you want to evaluate for particular
+  # values of the independent variables. This expression may contain any of
+  # the usual operations such as addition or multiplication, as well as all of
+  # the common functions such as `sin' or `cos'. In addition, it may contain
+  # expressions like `if(x>0, 1, -1)' where the expression evaluates to the
+  # second argument if the first argument is true, and to the third argument
+  # otherwise. For a full overview of possible expressions accepted see the
+  # documentation of the muparser library at http://muparser.beltoforion.de/.
+  #
+  # If the function you are describing represents a vector-valued function
+  # with multiple components, then separate the expressions for individual
+  # components by a semicolon.
+  set Function expression = 0.3   # default: 0; 0
+
+  # The names of the variables as they will be used in the function, separated
+  # by commas. By default, the names of variables at which the function will
+  # be evaluated are `x' (in 1d), `x,y' (in 2d) or `x,y,z' (in 3d) for spatial
+  # coordinates and `t' for time. You can then use these variable names in
+  # your function expression and they will be replaced by the values of these
+  # variables at which the function is currently evaluated. However, you can
+  # also choose a different set of names for the independent variables at
+  # which to evaluate your function expression. For example, if you work in
+  # spherical coordinates, you may wish to set this input parameter to
+  # `r,phi,theta,t' and then use these variable names in your function
+  # expression.
+  set Variable names      = x,y,t
+end
+
+
+subsection Fractional Power Function user_index 0
+  # Sometimes it is convenient to use symbolic constants in the expression
+  # that describes the function, rather than having to use its numeric value
+  # everywhere the constant appears. These values can be defined using this
+  # parameter, in the form `var1=value1, var2=value2, ...'.
+  #
+  # A typical example would be to set this runtime parameter to
+  # `pi=3.1415926536' and then use `pi' in the expression of the actual
+  # formula. (That said, for convenience this class actually defines both `pi'
+  # and `Pi' by default, but you get the idea.)
+  set Function constants  =
+
+  # The formula that denotes the function you want to evaluate for particular
+  # values of the independent variables. This expression may contain any of
+  # the usual operations such as addition or multiplication, as well as all of
+  # the common functions such as `sin' or `cos'. In addition, it may contain
+  # expressions like `if(x>0, 1, -1)' where the expression evaluates to the
+  # second argument if the first argument is true, and to the third argument
+  # otherwise. For a full overview of possible expressions accepted see the
+  # documentation of the muparser library at http://muparser.beltoforion.de/.
+  #
+  # If the function you are describing represents a vector-valued function
+  # with multiple components, then separate the expressions for individual
+  # components by a semicolon.
+  set Function expression = 0; 0
+
+  # The names of the variables as they will be used in the function, separated
+  # by commas. By default, the names of variables at which the function will
+  # be evaluated are `x' (in 1d), `x,y' (in 2d) or `x,y,z' (in 3d) for spatial
+  # coordinates and `t' for time. You can then use these variable names in
+  # your function expression and they will be replaced by the values of these
+  # variables at which the function is currently evaluated. However, you can
+  # also choose a different set of names for the independent variables at
+  # which to evaluate your function expression. For example, if you work in
+  # spherical coordinates, you may wish to set this input parameter to
+  # `r,phi,theta,t' and then use these variable names in your function
+  # expression.
+  set Variable names      = x,y,t
+end
+
+
+subsection Fractional Power Function user_index 1
+  # Sometimes it is convenient to use symbolic constants in the expression
+  # that describes the function, rather than having to use its numeric value
+  # everywhere the constant appears. These values can be defined using this
+  # parameter, in the form `var1=value1, var2=value2, ...'.
+  #
+  # A typical example would be to set this runtime parameter to
+  # `pi=3.1415926536' and then use `pi' in the expression of the actual
+  # formula. (That said, for convenience this class actually defines both `pi'
+  # and `Pi' by default, but you get the idea.)
+  set Function constants  =
+
+  # The formula that denotes the function you want to evaluate for particular
+  # values of the independent variables. This expression may contain any of
+  # the usual operations such as addition or multiplication, as well as all of
+  # the common functions such as `sin' or `cos'. In addition, it may contain
+  # expressions like `if(x>0, 1, -1)' where the expression evaluates to the
+  # second argument if the first argument is true, and to the third argument
+  # otherwise. For a full overview of possible expressions accepted see the
+  # documentation of the muparser library at http://muparser.beltoforion.de/.
+  #
+  # If the function you are describing represents a vector-valued function
+  # with multiple components, then separate the expressions for individual
+  # components by a semicolon.
+  set Function expression = 0; 0
+
+  # The names of the variables as they will be used in the function, separated
+  # by commas. By default, the names of variables at which the function will
+  # be evaluated are `x' (in 1d), `x,y' (in 2d) or `x,y,z' (in 3d) for spatial
+  # coordinates and `t' for time. You can then use these variable names in
+  # your function expression and they will be replaced by the values of these
+  # variables at which the function is currently evaluated. However, you can
+  # also choose a different set of names for the independent variables at
+  # which to evaluate your function expression. For example, if you work in
+  # spherical coordinates, you may wish to set this input parameter to
+  # `r,phi,theta,t' and then use these variable names in your function
+  # expression.
+  set Variable names      = x,y,t
+end
+
+
+subsection Fractional Power Function user_index 10
+  # Sometimes it is convenient to use symbolic constants in the expression
+  # that describes the function, rather than having to use its numeric value
+  # everywhere the constant appears. These values can be defined using this
+  # parameter, in the form `var1=value1, var2=value2, ...'.
+  #
+  # A typical example would be to set this runtime parameter to
+  # `pi=3.1415926536' and then use `pi' in the expression of the actual
+  # formula. (That said, for convenience this class actually defines both `pi'
+  # and `Pi' by default, but you get the idea.)
+  set Function constants  =
+
+  # The formula that denotes the function you want to evaluate for particular
+  # values of the independent variables. This expression may contain any of
+  # the usual operations such as addition or multiplication, as well as all of
+  # the common functions such as `sin' or `cos'. In addition, it may contain
+  # expressions like `if(x>0, 1, -1)' where the expression evaluates to the
+  # second argument if the first argument is true, and to the third argument
+  # otherwise. For a full overview of possible expressions accepted see the
+  # documentation of the muparser library at http://muparser.beltoforion.de/.
+  #
+  # If the function you are describing represents a vector-valued function
+  # with multiple components, then separate the expressions for individual
+  # components by a semicolon.
+  set Function expression = 0; 0
+
+  # The names of the variables as they will be used in the function, separated
+  # by commas. By default, the names of variables at which the function will
+  # be evaluated are `x' (in 1d), `x,y' (in 2d) or `x,y,z' (in 3d) for spatial
+  # coordinates and `t' for time. You can then use these variable names in
+  # your function expression and they will be replaced by the values of these
+  # variables at which the function is currently evaluated. However, you can
+  # also choose a different set of names for the independent variables at
+  # which to evaluate your function expression. For example, if you work in
+  # spherical coordinates, you may wish to set this input parameter to
+  # `r,phi,theta,t' and then use these variable names in your function
+  # expression.
+  set Variable names      = x,y,t
+end
+
+
+subsection Fractional Power Function user_index 11
+  # Sometimes it is convenient to use symbolic constants in the expression
+  # that describes the function, rather than having to use its numeric value
+  # everywhere the constant appears. These values can be defined using this
+  # parameter, in the form `var1=value1, var2=value2, ...'.
+  #
+  # A typical example would be to set this runtime parameter to
+  # `pi=3.1415926536' and then use `pi' in the expression of the actual
+  # formula. (That said, for convenience this class actually defines both `pi'
+  # and `Pi' by default, but you get the idea.)
+  set Function constants  =
+
+  # The formula that denotes the function you want to evaluate for particular
+  # values of the independent variables. This expression may contain any of
+  # the usual operations such as addition or multiplication, as well as all of
+  # the common functions such as `sin' or `cos'. In addition, it may contain
+  # expressions like `if(x>0, 1, -1)' where the expression evaluates to the
+  # second argument if the first argument is true, and to the third argument
+  # otherwise. For a full overview of possible expressions accepted see the
+  # documentation of the muparser library at http://muparser.beltoforion.de/.
+  #
+  # If the function you are describing represents a vector-valued function
+  # with multiple components, then separate the expressions for individual
+  # components by a semicolon.
+  set Function expression = 0; 0
+
+  # The names of the variables as they will be used in the function, separated
+  # by commas. By default, the names of variables at which the function will
+  # be evaluated are `x' (in 1d), `x,y' (in 2d) or `x,y,z' (in 3d) for spatial
+  # coordinates and `t' for time. You can then use these variable names in
+  # your function expression and they will be replaced by the values of these
+  # variables at which the function is currently evaluated. However, you can
+  # also choose a different set of names for the independent variables at
+  # which to evaluate your function expression. For example, if you work in
+  # spherical coordinates, you may wish to set this input parameter to
+  # `r,phi,theta,t' and then use these variable names in your function
+  # expression.
+  set Variable names      = x,y,t
+end
+
+
+subsection Fractional Power Function user_index 12
+  # Sometimes it is convenient to use symbolic constants in the expression
+  # that describes the function, rather than having to use its numeric value
+  # everywhere the constant appears. These values can be defined using this
+  # parameter, in the form `var1=value1, var2=value2, ...'.
+  #
+  # A typical example would be to set this runtime parameter to
+  # `pi=3.1415926536' and then use `pi' in the expression of the actual
+  # formula. (That said, for convenience this class actually defines both `pi'
+  # and `Pi' by default, but you get the idea.)
+  set Function constants  =
+
+  # The formula that denotes the function you want to evaluate for particular
+  # values of the independent variables. This expression may contain any of
+  # the usual operations such as addition or multiplication, as well as all of
+  # the common functions such as `sin' or `cos'. In addition, it may contain
+  # expressions like `if(x>0, 1, -1)' where the expression evaluates to the
+  # second argument if the first argument is true, and to the third argument
+  # otherwise. For a full overview of possible expressions accepted see the
+  # documentation of the muparser library at http://muparser.beltoforion.de/.
+  #
+  # If the function you are describing represents a vector-valued function
+  # with multiple components, then separate the expressions for individual
+  # components by a semicolon.
+  set Function expression = 0; 0
+
+  # The names of the variables as they will be used in the function, separated
+  # by commas. By default, the names of variables at which the function will
+  # be evaluated are `x' (in 1d), `x,y' (in 2d) or `x,y,z' (in 3d) for spatial
+  # coordinates and `t' for time. You can then use these variable names in
+  # your function expression and they will be replaced by the values of these
+  # variables at which the function is currently evaluated. However, you can
+  # also choose a different set of names for the independent variables at
+  # which to evaluate your function expression. For example, if you work in
+  # spherical coordinates, you may wish to set this input parameter to
+  # `r,phi,theta,t' and then use these variable names in your function
+  # expression.
+  set Variable names      = x,y,t
+end
+
+
+subsection Fractional Power Function user_index 13
+  # Sometimes it is convenient to use symbolic constants in the expression
+  # that describes the function, rather than having to use its numeric value
+  # everywhere the constant appears. These values can be defined using this
+  # parameter, in the form `var1=value1, var2=value2, ...'.
+  #
+  # A typical example would be to set this runtime parameter to
+  # `pi=3.1415926536' and then use `pi' in the expression of the actual
+  # formula. (That said, for convenience this class actually defines both `pi'
+  # and `Pi' by default, but you get the idea.)
+  set Function constants  =
+
+  # The formula that denotes the function you want to evaluate for particular
+  # values of the independent variables. This expression may contain any of
+  # the usual operations such as addition or multiplication, as well as all of
+  # the common functions such as `sin' or `cos'. In addition, it may contain
+  # expressions like `if(x>0, 1, -1)' where the expression evaluates to the
+  # second argument if the first argument is true, and to the third argument
+  # otherwise. For a full overview of possible expressions accepted see the
+  # documentation of the muparser library at http://muparser.beltoforion.de/.
+  #
+  # If the function you are describing represents a vector-valued function
+  # with multiple components, then separate the expressions for individual
+  # components by a semicolon.
+  set Function expression = 0; 0
+
+  # The names of the variables as they will be used in the function, separated
+  # by commas. By default, the names of variables at which the function will
+  # be evaluated are `x' (in 1d), `x,y' (in 2d) or `x,y,z' (in 3d) for spatial
+  # coordinates and `t' for time. You can then use these variable names in
+  # your function expression and they will be replaced by the values of these
+  # variables at which the function is currently evaluated. However, you can
+  # also choose a different set of names for the independent variables at
+  # which to evaluate your function expression. For example, if you work in
+  # spherical coordinates, you may wish to set this input parameter to
+  # `r,phi,theta,t' and then use these variable names in your function
+  # expression.
+  set Variable names      = x,y,t
+end
+
+
+subsection Fractional Power Function user_index 14
+  # Sometimes it is convenient to use symbolic constants in the expression
+  # that describes the function, rather than having to use its numeric value
+  # everywhere the constant appears. These values can be defined using this
+  # parameter, in the form `var1=value1, var2=value2, ...'.
+  #
+  # A typical example would be to set this runtime parameter to
+  # `pi=3.1415926536' and then use `pi' in the expression of the actual
+  # formula. (That said, for convenience this class actually defines both `pi'
+  # and `Pi' by default, but you get the idea.)
+  set Function constants  =
+
+  # The formula that denotes the function you want to evaluate for particular
+  # values of the independent variables. This expression may contain any of
+  # the usual operations such as addition or multiplication, as well as all of
+  # the common functions such as `sin' or `cos'. In addition, it may contain
+  # expressions like `if(x>0, 1, -1)' where the expression evaluates to the
+  # second argument if the first argument is true, and to the third argument
+  # otherwise. For a full overview of possible expressions accepted see the
+  # documentation of the muparser library at http://muparser.beltoforion.de/.
+  #
+  # If the function you are describing represents a vector-valued function
+  # with multiple components, then separate the expressions for individual
+  # components by a semicolon.
+  set Function expression = 0; 0
+
+  # The names of the variables as they will be used in the function, separated
+  # by commas. By default, the names of variables at which the function will
+  # be evaluated are `x' (in 1d), `x,y' (in 2d) or `x,y,z' (in 3d) for spatial
+  # coordinates and `t' for time. You can then use these variable names in
+  # your function expression and they will be replaced by the values of these
+  # variables at which the function is currently evaluated. However, you can
+  # also choose a different set of names for the independent variables at
+  # which to evaluate your function expression. For example, if you work in
+  # spherical coordinates, you may wish to set this input parameter to
+  # `r,phi,theta,t' and then use these variable names in your function
+  # expression.
+  set Variable names      = x,y,t
+end
+
+
+subsection Fractional Power Function user_index 15
+  # Sometimes it is convenient to use symbolic constants in the expression
+  # that describes the function, rather than having to use its numeric value
+  # everywhere the constant appears. These values can be defined using this
+  # parameter, in the form `var1=value1, var2=value2, ...'.
+  #
+  # A typical example would be to set this runtime parameter to
+  # `pi=3.1415926536' and then use `pi' in the expression of the actual
+  # formula. (That said, for convenience this class actually defines both `pi'
+  # and `Pi' by default, but you get the idea.)
+  set Function constants  =
+
+  # The formula that denotes the function you want to evaluate for particular
+  # values of the independent variables. This expression may contain any of
+  # the usual operations such as addition or multiplication, as well as all of
+  # the common functions such as `sin' or `cos'. In addition, it may contain
+  # expressions like `if(x>0, 1, -1)' where the expression evaluates to the
+  # second argument if the first argument is true, and to the third argument
+  # otherwise. For a full overview of possible expressions accepted see the
+  # documentation of the muparser library at http://muparser.beltoforion.de/.
+  #
+  # If the function you are describing represents a vector-valued function
+  # with multiple components, then separate the expressions for individual
+  # components by a semicolon.
+  set Function expression = 0; 0
+
+  # The names of the variables as they will be used in the function, separated
+  # by commas. By default, the names of variables at which the function will
+  # be evaluated are `x' (in 1d), `x,y' (in 2d) or `x,y,z' (in 3d) for spatial
+  # coordinates and `t' for time. You can then use these variable names in
+  # your function expression and they will be replaced by the values of these
+  # variables at which the function is currently evaluated. However, you can
+  # also choose a different set of names for the independent variables at
+  # which to evaluate your function expression. For example, if you work in
+  # spherical coordinates, you may wish to set this input parameter to
+  # `r,phi,theta,t' and then use these variable names in your function
+  # expression.
+  set Variable names      = x,y,t
+end
+
+
+subsection Fractional Power Function user_index 2
+  # Sometimes it is convenient to use symbolic constants in the expression
+  # that describes the function, rather than having to use its numeric value
+  # everywhere the constant appears. These values can be defined using this
+  # parameter, in the form `var1=value1, var2=value2, ...'.
+  #
+  # A typical example would be to set this runtime parameter to
+  # `pi=3.1415926536' and then use `pi' in the expression of the actual
+  # formula. (That said, for convenience this class actually defines both `pi'
+  # and `Pi' by default, but you get the idea.)
+  set Function constants  =
+
+  # The formula that denotes the function you want to evaluate for particular
+  # values of the independent variables. This expression may contain any of
+  # the usual operations such as addition or multiplication, as well as all of
+  # the common functions such as `sin' or `cos'. In addition, it may contain
+  # expressions like `if(x>0, 1, -1)' where the expression evaluates to the
+  # second argument if the first argument is true, and to the third argument
+  # otherwise. For a full overview of possible expressions accepted see the
+  # documentation of the muparser library at http://muparser.beltoforion.de/.
+  #
+  # If the function you are describing represents a vector-valued function
+  # with multiple components, then separate the expressions for individual
+  # components by a semicolon.
+  set Function expression = 0; 0
+
+  # The names of the variables as they will be used in the function, separated
+  # by commas. By default, the names of variables at which the function will
+  # be evaluated are `x' (in 1d), `x,y' (in 2d) or `x,y,z' (in 3d) for spatial
+  # coordinates and `t' for time. You can then use these variable names in
+  # your function expression and they will be replaced by the values of these
+  # variables at which the function is currently evaluated. However, you can
+  # also choose a different set of names for the independent variables at
+  # which to evaluate your function expression. For example, if you work in
+  # spherical coordinates, you may wish to set this input parameter to
+  # `r,phi,theta,t' and then use these variable names in your function
+  # expression.
+  set Variable names      = x,y,t
+end
+
+
+subsection Fractional Power Function user_index 3
+  # Sometimes it is convenient to use symbolic constants in the expression
+  # that describes the function, rather than having to use its numeric value
+  # everywhere the constant appears. These values can be defined using this
+  # parameter, in the form `var1=value1, var2=value2, ...'.
+  #
+  # A typical example would be to set this runtime parameter to
+  # `pi=3.1415926536' and then use `pi' in the expression of the actual
+  # formula. (That said, for convenience this class actually defines both `pi'
+  # and `Pi' by default, but you get the idea.)
+  set Function constants  =
+
+  # The formula that denotes the function you want to evaluate for particular
+  # values of the independent variables. This expression may contain any of
+  # the usual operations such as addition or multiplication, as well as all of
+  # the common functions such as `sin' or `cos'. In addition, it may contain
+  # expressions like `if(x>0, 1, -1)' where the expression evaluates to the
+  # second argument if the first argument is true, and to the third argument
+  # otherwise. For a full overview of possible expressions accepted see the
+  # documentation of the muparser library at http://muparser.beltoforion.de/.
+  #
+  # If the function you are describing represents a vector-valued function
+  # with multiple components, then separate the expressions for individual
+  # components by a semicolon.
+  set Function expression = 0; 0
+
+  # The names of the variables as they will be used in the function, separated
+  # by commas. By default, the names of variables at which the function will
+  # be evaluated are `x' (in 1d), `x,y' (in 2d) or `x,y,z' (in 3d) for spatial
+  # coordinates and `t' for time. You can then use these variable names in
+  # your function expression and they will be replaced by the values of these
+  # variables at which the function is currently evaluated. However, you can
+  # also choose a different set of names for the independent variables at
+  # which to evaluate your function expression. For example, if you work in
+  # spherical coordinates, you may wish to set this input parameter to
+  # `r,phi,theta,t' and then use these variable names in your function
+  # expression.
+  set Variable names      = x,y,t
+end
+
+
+subsection Fractional Power Function user_index 4
+  # Sometimes it is convenient to use symbolic constants in the expression
+  # that describes the function, rather than having to use its numeric value
+  # everywhere the constant appears. These values can be defined using this
+  # parameter, in the form `var1=value1, var2=value2, ...'.
+  #
+  # A typical example would be to set this runtime parameter to
+  # `pi=3.1415926536' and then use `pi' in the expression of the actual
+  # formula. (That said, for convenience this class actually defines both `pi'
+  # and `Pi' by default, but you get the idea.)
+  set Function constants  =
+
+  # The formula that denotes the function you want to evaluate for particular
+  # values of the independent variables. This expression may contain any of
+  # the usual operations such as addition or multiplication, as well as all of
+  # the common functions such as `sin' or `cos'. In addition, it may contain
+  # expressions like `if(x>0, 1, -1)' where the expression evaluates to the
+  # second argument if the first argument is true, and to the third argument
+  # otherwise. For a full overview of possible expressions accepted see the
+  # documentation of the muparser library at http://muparser.beltoforion.de/.
+  #
+  # If the function you are describing represents a vector-valued function
+  # with multiple components, then separate the expressions for individual
+  # components by a semicolon.
+  set Function expression = 0; 0
+
+  # The names of the variables as they will be used in the function, separated
+  # by commas. By default, the names of variables at which the function will
+  # be evaluated are `x' (in 1d), `x,y' (in 2d) or `x,y,z' (in 3d) for spatial
+  # coordinates and `t' for time. You can then use these variable names in
+  # your function expression and they will be replaced by the values of these
+  # variables at which the function is currently evaluated. However, you can
+  # also choose a different set of names for the independent variables at
+  # which to evaluate your function expression. For example, if you work in
+  # spherical coordinates, you may wish to set this input parameter to
+  # `r,phi,theta,t' and then use these variable names in your function
+  # expression.
+  set Variable names      = x,y,t
+end
+
+
+subsection Fractional Power Function user_index 5
+  # Sometimes it is convenient to use symbolic constants in the expression
+  # that describes the function, rather than having to use its numeric value
+  # everywhere the constant appears. These values can be defined using this
+  # parameter, in the form `var1=value1, var2=value2, ...'.
+  #
+  # A typical example would be to set this runtime parameter to
+  # `pi=3.1415926536' and then use `pi' in the expression of the actual
+  # formula. (That said, for convenience this class actually defines both `pi'
+  # and `Pi' by default, but you get the idea.)
+  set Function constants  =
+
+  # The formula that denotes the function you want to evaluate for particular
+  # values of the independent variables. This expression may contain any of
+  # the usual operations such as addition or multiplication, as well as all of
+  # the common functions such as `sin' or `cos'. In addition, it may contain
+  # expressions like `if(x>0, 1, -1)' where the expression evaluates to the
+  # second argument if the first argument is true, and to the third argument
+  # otherwise. For a full overview of possible expressions accepted see the
+  # documentation of the muparser library at http://muparser.beltoforion.de/.
+  #
+  # If the function you are describing represents a vector-valued function
+  # with multiple components, then separate the expressions for individual
+  # components by a semicolon.
+  set Function expression = 0; 0
+
+  # The names of the variables as they will be used in the function, separated
+  # by commas. By default, the names of variables at which the function will
+  # be evaluated are `x' (in 1d), `x,y' (in 2d) or `x,y,z' (in 3d) for spatial
+  # coordinates and `t' for time. You can then use these variable names in
+  # your function expression and they will be replaced by the values of these
+  # variables at which the function is currently evaluated. However, you can
+  # also choose a different set of names for the independent variables at
+  # which to evaluate your function expression. For example, if you work in
+  # spherical coordinates, you may wish to set this input parameter to
+  # `r,phi,theta,t' and then use these variable names in your function
+  # expression.
+  set Variable names      = x,y,t
+end
+
+
+subsection Fractional Power Function user_index 6
+  # Sometimes it is convenient to use symbolic constants in the expression
+  # that describes the function, rather than having to use its numeric value
+  # everywhere the constant appears. These values can be defined using this
+  # parameter, in the form `var1=value1, var2=value2, ...'.
+  #
+  # A typical example would be to set this runtime parameter to
+  # `pi=3.1415926536' and then use `pi' in the expression of the actual
+  # formula. (That said, for convenience this class actually defines both `pi'
+  # and `Pi' by default, but you get the idea.)
+  set Function constants  =
+
+  # The formula that denotes the function you want to evaluate for particular
+  # values of the independent variables. This expression may contain any of
+  # the usual operations such as addition or multiplication, as well as all of
+  # the common functions such as `sin' or `cos'. In addition, it may contain
+  # expressions like `if(x>0, 1, -1)' where the expression evaluates to the
+  # second argument if the first argument is true, and to the third argument
+  # otherwise. For a full overview of possible expressions accepted see the
+  # documentation of the muparser library at http://muparser.beltoforion.de/.
+  #
+  # If the function you are describing represents a vector-valued function
+  # with multiple components, then separate the expressions for individual
+  # components by a semicolon.
+  set Function expression = 0; 0
+
+  # The names of the variables as they will be used in the function, separated
+  # by commas. By default, the names of variables at which the function will
+  # be evaluated are `x' (in 1d), `x,y' (in 2d) or `x,y,z' (in 3d) for spatial
+  # coordinates and `t' for time. You can then use these variable names in
+  # your function expression and they will be replaced by the values of these
+  # variables at which the function is currently evaluated. However, you can
+  # also choose a different set of names for the independent variables at
+  # which to evaluate your function expression. For example, if you work in
+  # spherical coordinates, you may wish to set this input parameter to
+  # `r,phi,theta,t' and then use these variable names in your function
+  # expression.
+  set Variable names      = x,y,t
+end
+
+
+subsection Fractional Power Function user_index 7
+  # Sometimes it is convenient to use symbolic constants in the expression
+  # that describes the function, rather than having to use its numeric value
+  # everywhere the constant appears. These values can be defined using this
+  # parameter, in the form `var1=value1, var2=value2, ...'.
+  #
+  # A typical example would be to set this runtime parameter to
+  # `pi=3.1415926536' and then use `pi' in the expression of the actual
+  # formula. (That said, for convenience this class actually defines both `pi'
+  # and `Pi' by default, but you get the idea.)
+  set Function constants  =
+
+  # The formula that denotes the function you want to evaluate for particular
+  # values of the independent variables. This expression may contain any of
+  # the usual operations such as addition or multiplication, as well as all of
+  # the common functions such as `sin' or `cos'. In addition, it may contain
+  # expressions like `if(x>0, 1, -1)' where the expression evaluates to the
+  # second argument if the first argument is true, and to the third argument
+  # otherwise. For a full overview of possible expressions accepted see the
+  # documentation of the muparser library at http://muparser.beltoforion.de/.
+  #
+  # If the function you are describing represents a vector-valued function
+  # with multiple components, then separate the expressions for individual
+  # components by a semicolon.
+  set Function expression = 0; 0
+
+  # The names of the variables as they will be used in the function, separated
+  # by commas. By default, the names of variables at which the function will
+  # be evaluated are `x' (in 1d), `x,y' (in 2d) or `x,y,z' (in 3d) for spatial
+  # coordinates and `t' for time. You can then use these variable names in
+  # your function expression and they will be replaced by the values of these
+  # variables at which the function is currently evaluated. However, you can
+  # also choose a different set of names for the independent variables at
+  # which to evaluate your function expression. For example, if you work in
+  # spherical coordinates, you may wish to set this input parameter to
+  # `r,phi,theta,t' and then use these variable names in your function
+  # expression.
+  set Variable names      = x,y,t
+end
+
+
+subsection Fractional Power Function user_index 8
+  # Sometimes it is convenient to use symbolic constants in the expression
+  # that describes the function, rather than having to use its numeric value
+  # everywhere the constant appears. These values can be defined using this
+  # parameter, in the form `var1=value1, var2=value2, ...'.
+  #
+  # A typical example would be to set this runtime parameter to
+  # `pi=3.1415926536' and then use `pi' in the expression of the actual
+  # formula. (That said, for convenience this class actually defines both `pi'
+  # and `Pi' by default, but you get the idea.)
+  set Function constants  =
+
+  # The formula that denotes the function you want to evaluate for particular
+  # values of the independent variables. This expression may contain any of
+  # the usual operations such as addition or multiplication, as well as all of
+  # the common functions such as `sin' or `cos'. In addition, it may contain
+  # expressions like `if(x>0, 1, -1)' where the expression evaluates to the
+  # second argument if the first argument is true, and to the third argument
+  # otherwise. For a full overview of possible expressions accepted see the
+  # documentation of the muparser library at http://muparser.beltoforion.de/.
+  #
+  # If the function you are describing represents a vector-valued function
+  # with multiple components, then separate the expressions for individual
+  # components by a semicolon.
+  set Function expression = 0; 0
+
+  # The names of the variables as they will be used in the function, separated
+  # by commas. By default, the names of variables at which the function will
+  # be evaluated are `x' (in 1d), `x,y' (in 2d) or `x,y,z' (in 3d) for spatial
+  # coordinates and `t' for time. You can then use these variable names in
+  # your function expression and they will be replaced by the values of these
+  # variables at which the function is currently evaluated. However, you can
+  # also choose a different set of names for the independent variables at
+  # which to evaluate your function expression. For example, if you work in
+  # spherical coordinates, you may wish to set this input parameter to
+  # `r,phi,theta,t' and then use these variable names in your function
+  # expression.
+  set Variable names      = x,y,t
+end
+
+
+subsection Fractional Power Function user_index 9
+  # Sometimes it is convenient to use symbolic constants in the expression
+  # that describes the function, rather than having to use its numeric value
+  # everywhere the constant appears. These values can be defined using this
+  # parameter, in the form `var1=value1, var2=value2, ...'.
+  #
+  # A typical example would be to set this runtime parameter to
+  # `pi=3.1415926536' and then use `pi' in the expression of the actual
+  # formula. (That said, for convenience this class actually defines both `pi'
+  # and `Pi' by default, but you get the idea.)
+  set Function constants  =
+
+  # The formula that denotes the function you want to evaluate for particular
+  # values of the independent variables. This expression may contain any of
+  # the usual operations such as addition or multiplication, as well as all of
+  # the common functions such as `sin' or `cos'. In addition, it may contain
+  # expressions like `if(x>0, 1, -1)' where the expression evaluates to the
+  # second argument if the first argument is true, and to the third argument
+  # otherwise. For a full overview of possible expressions accepted see the
+  # documentation of the muparser library at http://muparser.beltoforion.de/.
+  #
+  # If the function you are describing represents a vector-valued function
+  # with multiple components, then separate the expressions for individual
+  # components by a semicolon.
+  set Function expression = 0; 0
+
+  # The names of the variables as they will be used in the function, separated
+  # by commas. By default, the names of variables at which the function will
+  # be evaluated are `x' (in 1d), `x,y' (in 2d) or `x,y,z' (in 3d) for spatial
+  # coordinates and `t' for time. You can then use these variable names in
+  # your function expression and they will be replaced by the values of these
+  # variables at which the function is currently evaluated. However, you can
+  # also choose a different set of names for the independent variables at
+  # which to evaluate your function expression. For example, if you work in
+  # spherical coordinates, you may wish to set this input parameter to
+  # `r,phi,theta,t' and then use these variable names in your function
+  # expression.
+  set Variable names      = x,y,t
+end
+
+
+subsection HMatrix Settings
+  # The parameter to control the criteria for the two clusters
+  set Admissiblility parameter = 0.8 # default: 1
+
+  # Number of points for each leaf of the tree structure.
+  set Leaf size                = 64  # default: 8
+
+  # Number of points to interpolate the kernel at each direction.
+  set N interpolation points   = 10  # default: 8
+end
+
+
+subsection Kappa Function
+  # Sometimes it is convenient to use symbolic constants in the expression
+  # that describes the function, rather than having to use its numeric value
+  # everywhere the constant appears. These values can be defined using this
+  # parameter, in the form `var1=value1, var2=value2, ...'.
+  #
+  # A typical example would be to set this runtime parameter to
+  # `pi=3.1415926536' and then use `pi' in the expression of the actual
+  # formula. (That said, for convenience this class actually defines both `pi'
+  # and `Pi' by default, but you get the idea.)
+  set Function constants  =
+
+  # The formula that denotes the function you want to evaluate for particular
+  # values of the independent variables. This expression may contain any of
+  # the usual operations such as addition or multiplication, as well as all of
+  # the common functions such as `sin' or `cos'. In addition, it may contain
+  # expressions like `if(x>0, 1, -1)' where the expression evaluates to the
+  # second argument if the first argument is true, and to the third argument
+  # otherwise. For a full overview of possible expressions accepted see the
+  # documentation of the muparser library at http://muparser.beltoforion.de/.
+  #
+  # If the function you are describing represents a vector-valued function
+  # with multiple components, then separate the expressions for individual
+  # components by a semicolon.
+  set Function expression = 0; 0
+
+  # The names of the variables as they will be used in the function, separated
+  # by commas. By default, the names of variables at which the function will
+  # be evaluated are `x' (in 1d), `x,y' (in 2d) or `x,y,z' (in 3d) for spatial
+  # coordinates and `t' for time. You can then use these variable names in
+  # your function expression and they will be replaced by the values of these
+  # variables at which the function is currently evaluated. However, you can
+  # also choose a different set of names for the independent variables at
+  # which to evaluate your function expression. For example, if you work in
+  # spherical coordinates, you may wish to set this input parameter to
+  # `r,phi,theta,t' and then use these variable names in your function
+  # expression.
+  set Variable names      = x,y,t
+end
+
+
+subsection Multigrid Settings
+  set Coarse solver absolute tolerance = 1e-13   # default: 1e-16
+  set Coarse solver maximum iteration  = 10000
+  set Coarse solver relative tolerance = 0.0001  # default: 1e-05
+  set Coarse solver type               = cg
+  set Max level                        = 4       # default: 3
+  set Min level                        = 3       # default: 0
+  set Multigrid cycle type             = v_cycle
+  set Multigrid smoother n steps       = 15      # default: 1
+  set Multigrid smoother parameter     = 1.0     # default: 1
+end
+
+
+subsection Quadrature Settings
+  # Quadrature degree for the far-field case.
+  set Quadrature order for far field      = 2 # default: 1
+
+  # Quadrature degree for the near-field case in eta direction.
+  set Quadrature order for near field eta = 7 # default: 3
+
+  # Quadrature degree for the near-field case in xi direction.
+  set Quadrature order for near field xi  = 7 # default: 3
+end
+
+
+subsection Right Hand Side Function
+  # Sometimes it is convenient to use symbolic constants in the expression
+  # that describes the function, rather than having to use its numeric value
+  # everywhere the constant appears. These values can be defined using this
+  # parameter, in the form `var1=value1, var2=value2, ...'.
+  #
+  # A typical example would be to set this runtime parameter to
+  # `pi=3.1415926536' and then use `pi' in the expression of the actual
+  # formula. (That said, for convenience this class actually defines both `pi'
+  # and `Pi' by default, but you get the idea.)
+  set Function constants  =
+
+  # The formula that denotes the function you want to evaluate for particular
+  # values of the independent variables. This expression may contain any of
+  # the usual operations such as addition or multiplication, as well as all of
+  # the common functions such as `sin' or `cos'. In addition, it may contain
+  # expressions like `if(x>0, 1, -1)' where the expression evaluates to the
+  # second argument if the first argument is true, and to the third argument
+  # otherwise. For a full overview of possible expressions accepted see the
+  # documentation of the muparser library at http://muparser.beltoforion.de/.
+  #
+  # If the function you are describing represents a vector-valued function
+  # with multiple components, then separate the expressions for individual
+  # components by a semicolon.
+  set Function expression = if(sqrt(x^2+y^2)<1.,1.,0) # default: 0; 0
+
+  # The names of the variables as they will be used in the function, separated
+  # by commas. By default, the names of variables at which the function will
+  # be evaluated are `x' (in 1d), `x,y' (in 2d) or `x,y,z' (in 3d) for spatial
+  # coordinates and `t' for time. You can then use these variable names in
+  # your function expression and they will be replaced by the values of these
+  # variables at which the function is currently evaluated. However, you can
+  # also choose a different set of names for the independent variables at
+  # which to evaluate your function expression. For example, if you work in
+  # spherical coordinates, you may wish to set this input parameter to
+  # `r,phi,theta,t' and then use these variable names in your function
+  # expression.
+  set Variable names      = x,y,t
+end
+
+
+subsection Triangulation settings
+  set Boundary mapping degree      = 1
+  # Full or relative path to the mesh file used when Domain type is ma (vtk)
+  set Domain mesh file             =
+  set Domain size                  = 2              # default: 1
+
+  # The domain can be cube, l-shaped, cube slit or a msh-file using a relative
+  # path
+  set Domain type                  = geometric_disk # default: disk
+  set Nonlocal boundary condition  = false
+  set Number of global refinements = 1              # default: 2
+end
+
+

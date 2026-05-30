@@ -1,0 +1,41 @@
+\documentclass[tikz]{standalone}
+\usepackage{pgfplots}
+\usepackage{pgfplotstable}
+\pgfplotsset{compat=newest}
+
+\begin{document}
+\begin{tikzpicture}
+\begin{loglogaxis}[
+    xlabel={Number of DoFs ($N$)},
+    ylabel={$L^2$ error},
+    legend pos=south west,
+    legend style={font=\small, cells={anchor=west}},
+    grid=both,
+    grid style={line width=0.1pt, draw=gray!30},
+    major grid style={line width=0.2pt, draw=gray!50},
+    width=11cm,
+    height=8.5cm,
+    xmin=60, xmax=70000,
+]
+
+% Reference line for second-order convergence in h.
+% In 2D, N \sim h^{-2}, so error \sim h^2 becomes \sim N^{-1}.
+\addplot[gray!70, dashed, thick, domain=70:60000, samples=2]
+    {1.5 * x^(-1.0)};
+\addlegendentry{reference $\mathcal{O}(h^2) = \mathcal{O}(N^{-1})$}
+
+\addplot[blue, mark=square*, thick]
+    table[x index=0, y index=1] {conv_exponential_s03.dat};
+\addlegendentry{$s=0.3$}
+
+\addplot[red, mark=triangle*, thick]
+    table[x index=0, y index=1] {conv_exponential_s05.dat};
+\addlegendentry{$s=0.5$}
+
+\addplot[black!60!green, mark=o, thick]
+    table[x index=0, y index=1] {conv_exponential_s07.dat};
+\addlegendentry{$s=0.7$}
+
+\end{loglogaxis}
+\end{tikzpicture}
+\end{document}
