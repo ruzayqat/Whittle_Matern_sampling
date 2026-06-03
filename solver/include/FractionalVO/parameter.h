@@ -27,13 +27,19 @@ public:
                             std::string  domain_type                 = "disk",
                             bool         nonlocal_boundary_condition = false,
                             double       domain_size                 = 1.0,
-                            std::string  domain_mesh_file            = "")
+                            std::string  domain_mesh_file            = "",
+                            double       concentric_inner_radius     = 1.0,
+                            double       concentric_outer_radius     = 2.0,
+                            double       concentric_buffer_radius    = 3.0)
       : n_global_refinements(n_global_refinements)
       , mapping_degree(mapping_degree)
       , domain_type(domain_type)
       , domain_mesh_file(domain_mesh_file)
       , nonlocal_boundary_condition(nonlocal_boundary_condition)
       , domain_size(domain_size)
+      , concentric_inner_radius(concentric_inner_radius)
+      , concentric_outer_radius(concentric_outer_radius)
+      , concentric_buffer_radius(concentric_buffer_radius)
     {}
 
     void
@@ -55,6 +61,18 @@ public:
         prm.add_parameter("Nonlocal boundary condition",
                           nonlocal_boundary_condition);
         prm.add_parameter("Domain size", domain_size);
+        prm.add_parameter(
+          "Concentric inner radius",
+          concentric_inner_radius,
+          "Inner disk radius used when Domain type is concentric");
+        prm.add_parameter(
+          "Concentric outer radius",
+          concentric_outer_radius,
+          "Outer computational radius used when Domain type is concentric");
+        prm.add_parameter(
+          "Concentric buffer radius",
+          concentric_buffer_radius,
+          "Outer truncation radius used when Domain type is concentric");
       }
       prm.leave_subsection();
     }
@@ -65,6 +83,9 @@ public:
     std::string  domain_mesh_file;
     bool         nonlocal_boundary_condition;
     double       domain_size;
+    double       concentric_inner_radius;
+    double       concentric_outer_radius;
+    double       concentric_buffer_radius;
   };
 
 

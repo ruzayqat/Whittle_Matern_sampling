@@ -1,0 +1,14 @@
+# Reference-based errors: rmsE = sqrt(E[||u_fine - P u_l||^2_{M_fine}])
+# level ndofs rms_ref_left rms_ref_right rms_ref_global
+2 2113 0.566662 0.0358418 0.567794
+3 8321 0 0 0
+# Consecutive-pair self-convergence: E_l = sqrt(E[||u_l - P u_{l-1}||^2_{M_l}])
+# level ndofs rms_self_left rms_self_right rms_self_global
+3 8321 0.566662 0.0358418 0.567794
+# Reference-based errors: rmsE = sqrt(E[||u_fine - P u_l||^2_{M_fine}])
+# level ndofs rms_ref_left rms_ref_right rms_ref_global
+3 8321 0.526771 0.0203692 0.527164
+4 33025 0 0 0
+# Consecutive-pair self-convergence: E_l = sqrt(E[||u_l - P u_{l-1}||^2_{M_l}])
+# level ndofs rms_self_left rms_self_right rms_self_global
+4 33025 0.526771 0.0203692 0.527164

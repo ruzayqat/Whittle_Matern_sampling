@@ -16,19 +16,31 @@
 #include <gsl/gsl_sf_bessel.h>
 #include <gsl/gsl_sf_gamma.h>
 #include <gtest/gtest.h>
-#include <mkl_service.h>
-#include <omp.h>
 
 #include <chrono>
 #include <map>
 
+#include "mkl_stub.h"
+#include "omp_stub.h"
+
 // Direct LAPACK prototypes for inversion with optimal workspace
 extern "C"
 {
-  void dgetrf_(const int *m, const int *n, double *a, const int *lda,
-               int *ipiv, int *info);
-  void dgetri_(const int *n, double *a, const int *lda, const int *ipiv,
-               double *work, const int *lwork, int *info);
+  void
+  dgetrf_(const int *m,
+          const int *n,
+          double    *a,
+          const int *lda,
+          int       *ipiv,
+          int       *info);
+  void
+  dgetri_(const int *n,
+          double    *a,
+          const int *lda,
+          const int *ipiv,
+          double    *work,
+          const int *lwork,
+          int       *info);
 }
 
 #include "FractionalVO/MGSmootherPrimitive.h"
@@ -303,13 +315,13 @@ TEST(MPISquareTest, SolutionSelfConvergence)
   std::map<unsigned int, TrilinosWrappers::MPI::Vector> rhs_by_level;
   std::map<unsigned int, TrilinosWrappers::MPI::Vector> solution_by_level;
   // Reference-based accumulators: ||u_fine - P_l^fine u_l||_{M_fine}
-  std::map<unsigned int, double>                        sum_sq_error_left;
-  std::map<unsigned int, double>                        sum_sq_error_right;
-  std::map<unsigned int, double>                        sum_sq_error_global;
+  std::map<unsigned int, double> sum_sq_error_left;
+  std::map<unsigned int, double> sum_sq_error_right;
+  std::map<unsigned int, double> sum_sq_error_global;
   // Consecutive-pair accumulators: ||u_l - P_{l,l-1} u_{l-1}||_{M_l}
-  std::map<unsigned int, double>                        sum_sq_self_left;
-  std::map<unsigned int, double>                        sum_sq_self_right;
-  std::map<unsigned int, double>                        sum_sq_self_global;
+  std::map<unsigned int, double> sum_sq_self_left;
+  std::map<unsigned int, double> sum_sq_self_right;
+  std::map<unsigned int, double> sum_sq_self_global;
 
   for (unsigned int l = min_level; l <= fine_level; ++l)
     {
@@ -513,10 +525,11 @@ TEST(MPISquareTest, SolutionSelfConvergence)
       for (unsigned int l = min_level + 1; l <= fine_level; ++l)
         {
           const auto &owned_l = operators[l].get_locally_owned_dofs();
-          TrilinosWrappers::MPI::Vector u_coarse_prolongated(owned_l,
-                                                             mpi_comm);
+          TrilinosWrappers::MPI::Vector u_coarse_prolongated(owned_l, mpi_comm);
           u_coarse_prolongated = 0;
-          transfers.prolongate(l, u_coarse_prolongated, solution_by_level[l - 1]);
+          transfers.prolongate(l,
+                               u_coarse_prolongated,
+                               solution_by_level[l - 1]);
 
           TrilinosWrappers::MPI::Vector diff_self(owned_l, mpi_comm);
           diff_self = solution_by_level[l];
@@ -551,7 +564,8 @@ TEST(MPISquareTest, SolutionSelfConvergence)
       std::ofstream ofs(dat_path, std::ios::app);
 
       // Header
-      ofs << "# Reference-based errors: rmsE = sqrt(E[||u_fine - P u_l||^2_{M_fine}])\n";
+      ofs
+        << "# Reference-based errors: rmsE = sqrt(E[||u_fine - P u_l||^2_{M_fine}])\n";
       ofs << "# level ndofs rms_ref_left rms_ref_right rms_ref_global\n";
 
       for (unsigned int l = min_level; l <= fine_level; ++l)
@@ -571,8 +585,7 @@ TEST(MPISquareTest, SolutionSelfConvergence)
           else if (l == min_level && use_multigrid)
             solver_info = " [identity]";
 
-          std::cout << "RefBased result: level=" << l
-                    << " ndofs=" << ndofs
+          std::cout << "RefBased result: level=" << l << " ndofs=" << ndofs
                     << " rms_error_left=" << rms_error_left
                     << " rms_error_right=" << rms_error_right
                     << " rms_error_global=" << rms_error_global << solver_info
@@ -581,8 +594,10 @@ TEST(MPISquareTest, SolutionSelfConvergence)
               << rms_error_right << " " << rms_error_global << "\n";
         }
 
-      // Consecutive-pair self-convergence: E_l = ||u_l - P_{l,l-1} u_{l-1}||_{M_l}
-      ofs << "# Consecutive-pair self-convergence: E_l = sqrt(E[||u_l - P u_{l-1}||^2_{M_l}])\n";
+      // Consecutive-pair self-convergence: E_l = ||u_l - P_{l,l-1}
+      // u_{l-1}||_{M_l}
+      ofs
+        << "# Consecutive-pair self-convergence: E_l = sqrt(E[||u_l - P u_{l-1}||^2_{M_l}])\n";
       ofs << "# level ndofs rms_self_left rms_self_right rms_self_global\n";
 
       for (unsigned int l = min_level + 1; l <= fine_level; ++l)
@@ -595,12 +610,10 @@ TEST(MPISquareTest, SolutionSelfConvergence)
             std::sqrt(sum_sq_self_global[l] / n_samples);
           const auto ndofs = operators[l].get_dof_handler().n_dofs();
 
-          std::cout << "SelfConv result: level=" << l
-                    << " ndofs=" << ndofs
+          std::cout << "SelfConv result: level=" << l << " ndofs=" << ndofs
                     << " rms_self_left=" << rms_self_left
                     << " rms_self_right=" << rms_self_right
-                    << " rms_self_global=" << rms_self_global
-                    << std::endl;
+                    << " rms_self_global=" << rms_self_global << std::endl;
           ofs << l << " " << ndofs << " " << rms_self_left << " "
               << rms_self_right << " " << rms_self_global << "\n";
         }
@@ -627,7 +640,9 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
   // Keep H2Opus / MPI phases single-threaded; we raise thread count
   // only inside the rank-0 dense block.
   omp_set_num_threads(1);
+#ifdef HAS_MKL
   mkl_set_num_threads(1);
+#endif
 
   // Read env vars
   const char  *env_min      = std::getenv("MIN_LEVEL");
@@ -675,7 +690,7 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
     [&](const TrilinosWrappers::SparseMatrix &sparse,
         const unsigned int                    n,
         const IndexSet &owned) -> LAPACKFullMatrix<double> {
-    LAPACKFullMatrix<double> dense(n, n);
+    LAPACKFullMatrix<double>      dense(n, n);
     TrilinosWrappers::MPI::Vector e(owned, mpi_comm);
     TrilinosWrappers::MPI::Vector col_out(owned, mpi_comm);
 
@@ -792,8 +807,7 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
 
       TrilinosWrappers::SparseMatrix mass_sparse;
       assemble_interior_mass_matrix(prob, mass_sparse);
-      LAPACKFullMatrix<double> M_dense =
-        sparse_to_dense(mass_sparse, n, owned);
+      LAPACKFullMatrix<double> M_dense = sparse_to_dense(mass_sparse, n, owned);
 
       // --- Compute C = G M G^T on rank 0 ---
       if (rank == 0)
@@ -801,10 +815,14 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
           const char *env_threads = std::getenv("DENSE_THREADS");
           const int   mkl_threads = env_threads ? std::atoi(env_threads) : 52;
           omp_set_num_threads(mkl_threads);
+#ifdef HAS_MKL
           mkl_set_num_threads(mkl_threads);
+#endif
           std::cout << "    Using " << mkl_threads
                     << " threads (omp_get_max=" << omp_get_max_threads()
+#ifdef HAS_MKL
                     << " mkl_get_max=" << mkl_get_max_threads()
+#endif
                     << ") for dense ops" << std::endl;
 
           auto t0 = std::chrono::steady_clock::now();
@@ -813,10 +831,10 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
             // Bypass deal.II's invert() which uses LWORK=N (unblocked,
             // extremely slow for large N).  Call dgetrf + dgetri directly
             // with optimal workspace.
-            const int          nn = static_cast<int>(n);
-            double            *vals = &A_dense(0, 0);
-            std::vector<int>   ipiv(nn);
-            int                info = 0;
+            const int        nn   = static_cast<int>(n);
+            double          *vals = &A_dense(0, 0);
+            std::vector<int> ipiv(nn);
+            int              info = 0;
 
             dgetrf_(&nn, &nn, vals, &nn, ipiv.data(), &info);
             Assert(info == 0,
@@ -826,16 +844,13 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
             // Query optimal workspace
             double work_query = 0;
             int    lwork      = -1;
-            dgetri_(&nn, vals, &nn, ipiv.data(), &work_query, &lwork,
-                    &info);
+            dgetri_(&nn, vals, &nn, ipiv.data(), &work_query, &lwork, &info);
             lwork = static_cast<int>(work_query);
-            std::cout << "    dgetri optimal LWORK=" << lwork
-                      << " (N=" << nn << ", ratio=" << lwork / nn << ")"
-                      << std::endl;
+            std::cout << "    dgetri optimal LWORK=" << lwork << " (N=" << nn
+                      << ", ratio=" << lwork / nn << ")" << std::endl;
 
             std::vector<double> work(lwork);
-            dgetri_(&nn, vals, &nn, ipiv.data(), work.data(), &lwork,
-                    &info);
+            dgetri_(&nn, vals, &nn, ipiv.data(), work.data(), &lwork, &info);
             Assert(info == 0,
                    dealii::ExcMessage("dgetri failed, info=" +
                                       std::to_string(info)));
@@ -852,16 +867,15 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
           C_by_level[l] = std::move(C);
           M_by_level[l] = std::move(M_dense);
 
-          const double inv_s =
-            std::chrono::duration<double>(t1 - t0).count();
-          const double mul_s =
-            std::chrono::duration<double>(t2 - t1).count();
-          std::cout << "    Done. invert=" << inv_s << "s  multiply="
-                    << mul_s << "s  total=" << inv_s + mul_s << "s"
-                    << std::endl;
+          const double inv_s = std::chrono::duration<double>(t1 - t0).count();
+          const double mul_s = std::chrono::duration<double>(t2 - t1).count();
+          std::cout << "    Done. invert=" << inv_s << "s  multiply=" << mul_s
+                    << "s  total=" << inv_s + mul_s << "s" << std::endl;
 
           omp_set_num_threads(1);
+#ifdef HAS_MKL
           mkl_set_num_threads(1);
+#endif
         }
     }
 
@@ -885,12 +899,10 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
 
   for (unsigned int l = min_level + 1; l <= max_level; ++l)
     {
-      const unsigned int n_fine =
-        operators[l].get_dof_handler().n_dofs();
-      const unsigned int n_coarse =
-        operators[l - 1].get_dof_handler().n_dofs();
-      const auto &fine_owned   = operators[l].get_locally_owned_dofs();
-      const auto &coarse_owned = operators[l - 1].get_locally_owned_dofs();
+      const unsigned int n_fine   = operators[l].get_dof_handler().n_dofs();
+      const unsigned int n_coarse = operators[l - 1].get_dof_handler().n_dofs();
+      const auto        &fine_owned = operators[l].get_locally_owned_dofs();
+      const auto &coarse_owned      = operators[l - 1].get_locally_owned_dofs();
 
       if (rank == 0)
         std::cout << "  Pair (" << l - 1 << "," << l
@@ -947,7 +959,7 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
 
           auto subblock_frob =
             [&](const std::vector<unsigned int> &idx) -> double {
-            const unsigned int m = idx.size();
+            const unsigned int       m = idx.size();
             LAPACKFullMatrix<double> M_sub(m, m);
             LAPACKFullMatrix<double> DC_sub(m, m);
             for (unsigned int a = 0; a < m; ++a)
@@ -1004,17 +1016,16 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
                     << " n_box=" << idx_box.size() << std::endl;
 
           PairResult pr;
-          pr.fine_level  = l;
-          pr.n_fine      = n_fine;
-          pr.err_global  = subblock_frob(idx_all);
-          pr.err_left    = subblock_frob(idx_left);
-          pr.err_right   = subblock_frob(idx_right);
-          pr.err_box05   = subblock_frob(idx_box);
+          pr.fine_level = l;
+          pr.n_fine     = n_fine;
+          pr.err_global = subblock_frob(idx_all);
+          pr.err_left   = subblock_frob(idx_left);
+          pr.err_right  = subblock_frob(idx_right);
+          pr.err_box05  = subblock_frob(idx_box);
           results.push_back(pr);
 
           std::cout << "  CovSelfConv pair (" << l - 1 << "," << l
-                    << "): ndofs=" << n_fine
-                    << " err_global=" << pr.err_global
+                    << "): ndofs=" << n_fine << " err_global=" << pr.err_global
                     << " err_left=" << pr.err_left
                     << " err_right=" << pr.err_right
                     << " err_box05=" << pr.err_box05 << std::endl;
@@ -1034,9 +1045,9 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
              "||L^T (C_f - P C_c P^T) L||_F\n";
       ofs << "# pair_fine ndofs err_global err_left err_right err_box05\n";
       for (const auto &pr : results)
-        ofs << pr.fine_level << " " << pr.n_fine << " " << pr.err_global
-            << " " << pr.err_left << " " << pr.err_right << " "
-            << pr.err_box05 << "\n";
+        ofs << pr.fine_level << " " << pr.n_fine << " " << pr.err_global << " "
+            << pr.err_left << " " << pr.err_right << " " << pr.err_box05
+            << "\n";
 
       // Consecutive-pair rates
       if (results.size() > 1)
@@ -1061,9 +1072,9 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
                   << rr << " " << rb << "\n";
 
               std::cout << "  CovRate pair=(" << results[i].fine_level - 1
-                        << "," << results[i].fine_level
-                        << "): global=" << rg << " left=" << rl
-                        << " right=" << rr << " box05=" << rb << std::endl;
+                        << "," << results[i].fine_level << "): global=" << rg
+                        << " left=" << rl << " right=" << rr << " box05=" << rb
+                        << std::endl;
             }
         }
 

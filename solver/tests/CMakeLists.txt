@@ -24,6 +24,7 @@ set(_mpi_tests
 	mpi_convergence_test.cc
 	mpi_random_test.cc
 	mpi_ma_test.cc
+	mpi_concentric_test.cc
 	mpi_spde_square_test.cc
 )
 set(_mpi_source_tests

@@ -329,6 +329,52 @@ namespace dealii
           tria_serial.refine_global(
             prm->triangulation_parameters.n_global_refinements);
         }
+      else if (prm->triangulation_parameters.domain_type == "concentric")
+        {
+          const double r_inner =
+            prm->triangulation_parameters.concentric_inner_radius;
+          const double r_outer =
+            prm->triangulation_parameters.concentric_outer_radius;
+          const double r_buffer =
+            prm->triangulation_parameters.concentric_buffer_radius;
+
+          AssertThrow(
+            0.0 < r_inner && r_inner < r_outer && r_outer < r_buffer,
+            ExcMessage(
+              "Concentric radii must satisfy 0 < inner < outer < buffer."));
+
+          GridGenerator::hyper_ball_balanced(tria_quad, Point<dim>(), r_buffer);
+          tria_quad.refine_global(
+            prm->triangulation_parameters.n_global_refinements);
+
+          for (const auto &cell : tria_quad.active_cell_iterators())
+            {
+              cell->set_manifold_id(numbers::flat_manifold_id);
+              for (auto &face : cell->face_iterators())
+                face->set_manifold_id(numbers::flat_manifold_id);
+            }
+          convert_quad_to_simplex(tria_quad, tria_serial);
+
+          for (auto &cell : tria_serial.cell_iterators())
+            {
+              const double r = cell->center().norm();
+              if (r < r_inner)
+                {
+                  cell->set_user_index(1);  // inner disk
+                  cell->set_material_id(0); // computational
+                }
+              else if (r < r_outer)
+                {
+                  cell->set_user_index(2);  // outer annulus
+                  cell->set_material_id(0); // computational
+                }
+              else
+                {
+                  cell->set_user_index(2);  // exterior buffer
+                  cell->set_material_id(1); // non-computational
+                }
+            }
+        }
       else if (prm->triangulation_parameters.domain_type == "disk")
         {
           GridGenerator::hyper_ball_balanced(tria_quad,
@@ -561,24 +607,28 @@ namespace dealii
             {
               switch (cell->material_id())
                 {
-                  case 1: // MA area, interior of the domain
+                  // Interior: computational domain (material_id = 0)
+                  //   MA area + Other states → user_index = 1 (land)
+                  //   Near sea              → user_index = 2 (water)
+                  case 1: // MA area, interior
+                  case 3: // Other states area, interior
                     cell->set_user_index(1);
                     cell->set_material_id(0);
                     break;
-                  case 2: // MA near sea area, interior of the domain
+                  case 2: // Near sea area, interior
                     cell->set_user_index(2);
                     cell->set_material_id(0);
                     break;
-                  case 3: // Other states area, interior of the domain
-                    cell->set_user_index(3);
-                    cell->set_material_id(0);
-                    break;
-                  case 4: // Sea area, exterior of the domain
-                    cell->set_user_index(4);
+                  // Exterior: boundary (material_id = 1)
+                  //   Sea    → user_index = 2 (water)
+                  //   Other states exterior + unmarked → user_index = 1
+                  case 4: // Sea area, exterior
+                    cell->set_user_index(2);
                     cell->set_material_id(1);
                     break;
-                  case 5: // Other states area, exterior of the domain
-                    cell->set_user_index(5);
+                  case 0: // Unmarked cells
+                  case 5: // Other states area, exterior
+                    cell->set_user_index(1);
                     cell->set_material_id(1);
                     break;
                   default:

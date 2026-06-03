@@ -1,7 +1,7 @@
-# Listing of Parameters
-# ---------------------
-set deal.II verbose level = 0
+# Auto-generated parameter file for Experiment A
+# s_land=0.55, s_water=0.9, kappa=0.7, level=0
 
+set deal.II verbose level = 0
 
 subsection CG Solver Settings
   set Absolute tolerance = 1e-10
@@ -13,10 +13,9 @@ subsection CG Solver Settings
 end
 
 subsection Constants
-  set kappa = 1
+  set kappa = 0.7
   set tau   = 1
 end
-
 
 subsection Multigrid Settings
   set Min level                         = 3
@@ -30,14 +29,6 @@ subsection Multigrid Settings
   set Multigrid cycle type              = v_cycle
 end
 
-
-# subsection Coefficient Function
-#   set Function constants  =
-#   set Function expression = 1
-#   set Variable names      = x,y,t
-# end
-
-
 subsection Diffusion Function
   set Function constants  =
   set Function expression = 1.0
@@ -50,7 +41,6 @@ subsection Coefficient Function
   set Variable names      = x,y,t
 end
 
-
 subsection Fractional Order Range Settings
   set Max order = 0.9
   set Min order = 0.55
@@ -62,45 +52,19 @@ subsection Fractional Power Function
   set Variable names      = x,y,t
 end
 
-# Enable per-region fractional power: user_index 1 = MA interior,
-# user_index 2 = MA near-sea, user_index 3 = other-states interior
-set Fractional power user_index list = 1, 2, 3, 4, 5
+set Fractional power user_index list = 1, 2
 
-# MA area, interior of the domain
 subsection Fractional Power Function user_index 1
   set Function constants  =
   set Function expression = 0.55
   set Variable names      = x,y,t
 end
 
-# MA near sea area, interior of the domain
 subsection Fractional Power Function user_index 2
   set Function constants  =
   set Function expression = 0.9
   set Variable names      = x,y,t
 end
-
-# Other states area, interior of the domain
-subsection Fractional Power Function user_index 3
-  set Function constants  =
-  set Function expression = 0.55
-  set Variable names      = x,y,t
-end
-
-# Sea area, exterior of the domain
-subsection Fractional Power Function user_index 4
-  set Function constants  =
-  set Function expression = 0.9
-  set Variable names      = x,y,t
-end
-
-# Other states area, exterior of the domain
-subsection Fractional Power Function user_index 5
-  set Function constants  =
-  set Function expression = 0.55
-  set Variable names      = x,y,t
-end
-
 
 subsection Right Hand Side Function
   set Function constants  =
@@ -108,48 +72,17 @@ subsection Right Hand Side Function
   set Variable names      = x,y,t
 end
 
-
 subsection Quadrature Settings
   set Quadrature order for far field = 1
   set Quadrature order for near field xi = 3
   set Quadrature order for near field eta = 7
 end
 
-
 subsection Triangulation settings
   set Boundary mapping degree      = 1
-  set Number of global refinements = 1
+  set Number of global refinements = 0
   set Domain type                  = vtk
   set Domain mesh file             = /Users/wenyulei/Documents/Collaborators/George-Turkiyyah/Whittle_Matern_sampling/solver/resources/gmsh/ma_domain.vtk
   set Nonlocal boundary condition  = false
   set Domain size                  = 1
 end
-
-
-subsection HMatrix Settings
-  set Leaf size = 64
-  set Admissiblility parameter = 1.
-  set N interpolation points = 10
-end
-
-
-subsection Fast Multiple Method Settings
-  set N interpolation points = 10
-  set Number of bodies per each leaf = 64
-  set Admissiblility parameter = 1.
-end
-
-subsection Constant Order Parameters
-  set Sinc quadrature spacing = 0.5
-  set Order                   = 0.5
-end
-
-# subsection Problem Ellipse Parameters
-#   set Domain size       = 1.0
-#   set Center X          = 0.6
-#   set Center Y          = 0.6
-#   set Major axis length = 0.3
-#   set Minor axis length = 0.2
-#   set Rotation angle    = 0
-# end
-

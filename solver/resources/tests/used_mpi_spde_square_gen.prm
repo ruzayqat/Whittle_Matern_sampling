@@ -28,7 +28,7 @@ subsection Coefficient Function
   # `pi=3.1415926536' and then use `pi' in the expression of the actual
   # formula. (That said, for convenience this class actually defines both `pi'
   # and `Pi' by default, but you get the idea.)
-  set Function constants  = s = 0.3, dim = 2 # default: 
+  set Function constants  =
 
   # The formula that denotes the function you want to evaluate for particular
   # values of the independent variables. This expression may contain any of
@@ -42,7 +42,7 @@ subsection Coefficient Function
   # If the function you are describing represents a vector-valued function
   # with multiple components, then separate the expressions for individual
   # components by a semicolon.
-  set Function expression = 1                # default: 0; 0
+  set Function expression = 1     # default: 0; 0
 
   # The names of the variables as they will be used in the function, separated
   # by commas. By default, the names of variables at which the function will
@@ -67,7 +67,7 @@ end
 
 subsection Constants
   # controls the corelation range of the random field W
-  set kappa = 1
+  set kappa = 0.7 # default: 1
 
   # parameter related to the variance of solution u
   set tau   = 1
@@ -117,11 +117,11 @@ end
 
 subsection Fast Multiple Method Settings
   # The parameter to control the criteria for the two clusters
-  set Admissiblility parameter       = 1. # default: 1
+  set Admissiblility parameter       = 1
 
   # Number of points to interpolate the kernel at each direction.
-  set N interpolation points         = 10 # default: 8
-  set Number of bodies per each leaf = 64 # default: 400
+  set N interpolation points         = 8
+  set Number of bodies per each leaf = 400
 end
 
 
@@ -871,13 +871,13 @@ end
 
 subsection HMatrix Settings
   # The parameter to control the criteria for the two clusters
-  set Admissiblility parameter = 1. # default: 1
+  set Admissiblility parameter = 1
 
   # Number of points for each leaf of the tree structure.
-  set Leaf size                = 64 # default: 8
+  set Leaf size                = 8
 
   # Number of points to interpolate the kernel at each direction.
-  set N interpolation points   = 10 # default: 8
+  set N interpolation points   = 8
 end
 
 
@@ -990,6 +990,15 @@ end
 
 subsection Triangulation settings
   set Boundary mapping degree      = 1
+  # Outer truncation radius used when Domain type is concentric
+  set Concentric buffer radius     = 3
+
+  # Inner disk radius used when Domain type is concentric
+  set Concentric inner radius      = 1
+
+  # Outer computational radius used when Domain type is concentric
+  set Concentric outer radius      = 2
+
   # Full or relative path to the mesh file used when Domain type is ma (vtk)
   set Domain mesh file             =
   set Domain size                  = 1
@@ -998,7 +1007,7 @@ subsection Triangulation settings
   # path
   set Domain type                  = cube  # default: disk
   set Nonlocal boundary condition  = false
-  set Number of global refinements = 1     # default: 2
+  set Number of global refinements = 2
 end
 
 

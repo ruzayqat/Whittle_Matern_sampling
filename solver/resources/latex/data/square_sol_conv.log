@@ -1,0 +1,316 @@
+
+--- levels 2→3 (1 pair(s)), np=4 ---
+-------------------------------------------------------
+Number of MPI processes               : 4
+-------------------------------------------------------
+[0;33mNote: Google Test filter = MPISquareTest.SolutionSelfConvergence
+[m[0;32m[==========] [mRunning 1 test from 1 test suite.
+[0;32m[----------] [mGlobal test environment set-up.
+[0;32m[----------] [m1 test from MPISquareTest
+[0;32m[ RUN      ] [mMPISquareTest.SolutionSelfConvergence
+SolutionSelfConvergence (square): min_level=2 fine_level=3 n_samples=20 solver=identity
+   make grid ...
+Warning: Could not restore user_index for 300 distributed active cells.
+Grid written to file mpi_grid 
+   setup system ...
+Mesh size                   : 0.0625
+Number of cells             : 16384
+Number of degrees of freedom: 8321
+   assemble far-field mass matrix ..
+QUAD KDtree Info:
+    Leaf size: 400
+    Dimension: 2
+    Depth:     8
+    Level:     1 2 4 8 16 32 64 128
+Hmatrix constructed in 22.782s
+quadHmatrix memory usage before compression:3.45356 (dense) 0.124041 (low rank) 3.5776 GB (total)
+HMATRIX NORM: 93408.3
+   assemble near-field matrix ...
+NEAR FIELD NORM: 53.731
+   assemble far-field coupling hmatrix ...
+KDtree Info:
+    Leaf size: 8
+    Dimension: 2
+    Depth:     12
+    Level:     1 2 4 8 16 32 64 128 256 512 1024 2048
+Hmatrix constructed in 65.1609s
+Hmatrix memory usage before compression: 0.0712078 (dense) 4.11294 (low rank) 4.18415 GB (total)
+HMATRIX NORM: 0.0558479
+  level 3 ndofs=8321
+   make grid ...
+Warning: Could not restore user_index for 118 distributed active cells.
+Grid written to file mpi_grid 
+   setup system ...
+Mesh size                   : 0.125
+Number of cells             : 4096
+Number of degrees of freedom: 2113
+   assemble far-field mass matrix ..
+QUAD KDtree Info:
+    Leaf size: 400
+    Dimension: 2
+    Depth:     6
+    Level:     1 2 4 8 16 32
+Hmatrix constructed in 71.1773s
+quadHmatrix memory usage before compression:0.665669 (dense) 0.0179505 (low rank) 0.683619 GB (total)
+HMATRIX NORM: 6374.55
+   assemble near-field matrix ...
+NEAR FIELD NORM: 30.4655
+   assemble far-field coupling hmatrix ...
+KDtree Info:
+    Leaf size: 8
+    Dimension: 2
+    Depth:     10
+    Level:     1 2 4 8 16 32 64 128 256 512
+Hmatrix constructed in 79.9465s
+Hmatrix memory usage before compression: 0.0164337 (dense) 0.725454 (low rank) 0.741888 GB (total)
+HMATRIX NORM: 0.0593797
+  level 2 ndofs=2113
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 111 with residual 7.75109e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 208 with residual 9.31421e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 111 with residual 8.38548e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 209 with residual 9.51462e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 111 with residual 7.50811e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 208 with residual 8.77222e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 111 with residual 8.22205e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 208 with residual 8.44106e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 111 with residual 8.91565e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 207 with residual 9.36761e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 111 with residual 7.80201e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 207 with residual 9.81648e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 111 with residual 8.18815e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 207 with residual 9.29214e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 111 with residual 8.66477e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 208 with residual 9.88468e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 111 with residual 8.57915e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 208 with residual 8.83565e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 109 with residual 9.51958e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 207 with residual 8.68936e-11
+  sample 10/20  sq_error_left(min_level)=0.314948
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 110 with residual 8.94138e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 207 with residual 9.49958e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 111 with residual 9.24018e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 208 with residual 9.4851e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 111 with residual 8.67383e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 208 with residual 9.4414e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 111 with residual 8.75493e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 208 with residual 9.96935e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 109 with residual 9.97882e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 207 with residual 8.63761e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 111 with residual 9.40922e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 207 with residual 9.75571e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 111 with residual 6.76481e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 208 with residual 8.55496e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 111 with residual 7.69293e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 208 with residual 9.231e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 111 with residual 7.89094e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 208 with residual 9.0029e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 111 with residual 8.44056e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 208 with residual 7.81276e-11
+  sample 20/20  sq_error_left(min_level)=0.321106
+RefBased result: level=2 ndofs=2113 rms_error_left=0.566662 rms_error_right=0.0358418 rms_error_global=0.567794
+RefBased result: level=3 ndofs=8321 rms_error_left=0 rms_error_right=0 rms_error_global=0
+SelfConv result: level=3 ndofs=8321 rms_self_left=0.566662 rms_self_right=0.0358418 rms_self_global=0.567794
+[0;32m[       OK ] [mMPISquareTest.SolutionSelfConvergence (329524 ms)
+[0;32m[----------] [m1 test from MPISquareTest (329524 ms total)
+
+[0;32m[----------] [mGlobal test environment tear-down
+[0;32m[==========] [m1 test from 1 test suite ran. (329524 ms total)
+[0;32m[  PASSED  ] [m1 test.
+
+--- levels 3→4 (1 pair(s)), np=8 ---
+-------------------------------------------------------
+Number of MPI processes               : 8
+-------------------------------------------------------
+[0;33mNote: Google Test filter = MPISquareTest.SolutionSelfConvergence
+[m[0;32m[==========] [mRunning 1 test from 1 test suite.
+[0;32m[----------] [mGlobal test environment set-up.
+[0;32m[----------] [m1 test from MPISquareTest
+[0;32m[ RUN      ] [mMPISquareTest.SolutionSelfConvergence
+SolutionSelfConvergence (square): min_level=3 fine_level=4 n_samples=20 solver=identity
+   make grid ...
+Warning: Could not restore user_index for 1238 distributed active cells.
+Grid written to file mpi_grid 
+   setup system ...
+Mesh size                   : 0.03125
+Number of cells             : 65536
+Number of degrees of freedom: 33025
+   assemble far-field mass matrix ..
+QUAD KDtree Info:
+    Leaf size: 400
+    Dimension: 2
+    Depth:     10
+    Level:     1 2 4 8 16 32 64 128 256 512
+Hmatrix constructed in 54.0811s
+quadHmatrix memory usage before compression:15.6421 (dense) 0.65095 (low rank) 16.293 GB (total)
+HMATRIX NORM: 1.30823e+06
+   assemble near-field matrix ...
+NEAR FIELD NORM: 94.1776
+   assemble far-field coupling hmatrix ...
+KDtree Info:
+    Leaf size: 8
+    Dimension: 2
+    Depth:     14
+    Level:     1 2 4 8 16 32 64 128 256 512 1024 2048 4096 8192
+Hmatrix constructed in 183.841s
+Hmatrix memory usage before compression: 0.297171 (dense) 18.1115 (low rank) 18.4087 GB (total)
+HMATRIX NORM: 0.0513839
+  level 4 ndofs=33025
+   make grid ...
+Warning: Could not restore user_index for 612 distributed active cells.
+Grid written to file mpi_grid 
+   setup system ...
+Mesh size                   : 0.0625
+Number of cells             : 16384
+Number of degrees of freedom: 8321
+   assemble far-field mass matrix ..
+QUAD KDtree Info:
+    Leaf size: 400
+    Dimension: 2
+    Depth:     8
+    Level:     1 2 4 8 16 32 64 128
+Hmatrix constructed in 205.488s
+quadHmatrix memory usage before compression:3.4537 (dense) 0.124428 (low rank) 3.57813 GB (total)
+HMATRIX NORM: 93256.7
+   assemble near-field matrix ...
+NEAR FIELD NORM: 53.731
+   assemble far-field coupling hmatrix ...
+KDtree Info:
+    Leaf size: 8
+    Dimension: 2
+    Depth:     12
+    Level:     1 2 4 8 16 32 64 128 256 512 1024 2048
+Hmatrix constructed in 237.321s
+Hmatrix memory usage before compression: 0.072047 (dense) 4.11459 (low rank) 4.18663 GB (total)
+HMATRIX NORM: 0.0560449
+  level 3 ndofs=8321
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 208 with residual 7.48066e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 385 with residual 9.60734e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 208 with residual 8.70796e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 384 with residual 9.63367e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 207 with residual 9.28607e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 383 with residual 9.66265e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 208 with residual 9.69736e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 388 with residual 9.86076e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 208 with residual 9.6004e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 387 with residual 9.50725e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 207 with residual 9.2096e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 386 with residual 9.60723e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 208 with residual 7.58742e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 385 with residual 9.89622e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 206 with residual 9.47524e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 382 with residual 9.81298e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 205 with residual 9.99489e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 383 with residual 8.87267e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 204 with residual 8.96269e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 378 with residual 9.99331e-11
+  sample 10/20  sq_error_left(min_level)=0.276476
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 207 with residual 9.57148e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 385 with residual 9.99992e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 206 with residual 9.47302e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 383 with residual 9.80947e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 208 with residual 9.7231e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 387 with residual 9.60766e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 203 with residual 9.35304e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 378 with residual 9.7389e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 204 with residual 8.18216e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 379 with residual 9.4241e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 208 with residual 8.74939e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 385 with residual 9.41653e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 207 with residual 9.89151e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 385 with residual 9.86687e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 207 with residual 9.74105e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 385 with residual 9.74677e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 209 with residual 7.92199e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 387 with residual 9.59206e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 207 with residual 8.74786e-11
+   solve with CG preconditioner=identity abs_tol=1e-10 max_iter=10000
+   CG finished at step 385 with residual 9.11651e-11
+  sample 20/20  sq_error_left(min_level)=0.277487
+RefBased result: level=3 ndofs=8321 rms_error_left=0.526771 rms_error_right=0.0203692 rms_error_global=0.527164
+RefBased result: level=4 ndofs=33025 rms_error_left=0 rms_error_right=0 rms_error_global=0
+SelfConv result: level=4 ndofs=33025 rms_self_left=0.526771 rms_self_right=0.0203692 rms_self_global=0.527164
+[0;32m[       OK ] [mMPISquareTest.SolutionSelfConvergence (2215937 ms)
+[0;32m[----------] [m1 test from MPISquareTest (2215937 ms total)
+
+[0;32m[----------] [mGlobal test environment tear-down
+[0;32m[==========] [m1 test from 1 test suite ran. (2215937 ms total)
+[0;32m[  PASSED  ] [m1 test.
