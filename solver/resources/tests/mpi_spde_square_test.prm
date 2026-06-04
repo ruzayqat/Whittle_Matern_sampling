@@ -45,29 +45,29 @@ end
 
 
 subsection Fractional Order Range Settings
-  set Max order = 0.9
+  set Max order = 0.75
   set Min order = 0.75
 end
 
-# Piecewise-constant fractional power: 0.9 for x > 0, 0.75 for x <= 0
+# Constant fractional power: s = 0.75 everywhere
 subsection Fractional Power Function
   set Function constants  =
-  set Function expression = x>0?0.9:0.75
+  set Function expression = 0.75
   set Variable names      = x,y,t
 end
 
-
+#this won't be used when white noise is rhs
 subsection Right Hand Side Function
   set Function constants  =
-  set Function expression = if(sqrt(x^2+y^2)<1.,1.,0)
+  set Function expression = if(sqrt(x^2+y^2)<0.5,1.,0)
   set Variable names      = x,y,t
 end
 
 
 subsection Quadrature Settings
-  set Quadrature order for far field = 1
-  set Quadrature order for near field xi = 3
-  set Quadrature order for near field eta = 7
+  set Quadrature order for far field = 4
+  set Quadrature order for near field xi = 12
+  set Quadrature order for near field eta = 13
 end
 
 
@@ -76,7 +76,7 @@ subsection Triangulation settings
   set Number of global refinements = 1
   set Domain type                  = cube
   set Nonlocal boundary condition  = false
-  set Domain size                  = 1
+  set Domain size                  = 0.5
 end
 
 

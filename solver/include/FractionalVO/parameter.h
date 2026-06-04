@@ -199,6 +199,47 @@ public:
     double eta;
   };
 
+  // Settings for the inverse-problem covariance output mode
+  // (mpi_main_covariance): the list of observation DoF indices to evaluate the
+  // covariance at, and the output file for the N_obs x N_obs covariance matrix.
+  class CovarianceParameters
+  {
+  public:
+    CovarianceParameters(std::string observation_dof_file  = "",
+                         std::string covariance_output_file = "cov_obs.txt",
+                         std::string dof_support_points_file =
+                           "dof_support_points.txt")
+      : observation_dof_file(observation_dof_file)
+      , covariance_output_file(covariance_output_file)
+      , dof_support_points_file(dof_support_points_file)
+    {}
+
+    void
+    add_parameters(dealii::ParameterHandler &prm)
+    {
+      prm.enter_subsection("Covariance Settings");
+      {
+        prm.add_parameter(
+          "Observation dof file",
+          observation_dof_file,
+          "Path to a text file with one global DoF index per line; the "
+          "covariance is evaluated at these observation DoFs.");
+        prm.add_parameter("Covariance output file",
+                          covariance_output_file,
+                          "Output file for the N_obs x N_obs covariance.");
+        prm.add_parameter("Dof support points file",
+                          dof_support_points_file,
+                          "Output file listing interior DoFs: "
+                          "global_index x y user_index.");
+      }
+      prm.leave_subsection();
+    }
+
+    std::string observation_dof_file;
+    std::string covariance_output_file;
+    std::string dof_support_points_file;
+  };
+
   class FractionalOrderParameters
   {
   public:
@@ -400,6 +441,7 @@ public:
   SolverParameters             solver_parameters;
   MultigridParameters          multigrid_parameters;
   ConstantOrderParameters      constant_order_parameters;
+  CovarianceParameters         covariance_parameters;
 
   unsigned int dealii_verbose_level = 0;
 };

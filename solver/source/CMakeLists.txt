@@ -62,6 +62,12 @@ add_executable(mpi_main_square mpi_main_square.cc)
 deal_ii_setup_target(mpi_main_square)
 target_link_libraries(mpi_main_square mpi-${_target})
 
+add_executable(mpi_main_covariance mpi_main_covariance.cc)
+deal_ii_setup_target(mpi_main_covariance)
+target_link_libraries(mpi_main_covariance mpi-${_target})
+
 add_executable(mpi_main_ellipse mpi_main_ellipse.cc)
+deal_ii_setup_target(mpi_main_ellipse)
+target_link_libraries(mpi_main_ellipse mpi-${_target})
 deal_ii_setup_target(mpi_main_ellipse)
 target_link_libraries(mpi_main_ellipse mpi-${_target})

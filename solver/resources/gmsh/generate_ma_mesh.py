@@ -5,12 +5,15 @@ real state boundary data from PublicaMundi / US Census GeoJSON.
 
 The western border is a straight cut at lon = -71.5°.
 
-Regions:
-  1 = MA land (eastern half)
+Regions (4-region land/water scheme):
+  1 = Interior land  (MA land + NH/RI land, merged → one id/color)
   2 = Interior water (Atlantic, Mass Bay, Cape Cod Bay, Buzzards Bay)
-  3 = Interior other land (NH, RI)
-  4 = Exterior water (darker)
-  5 = Exterior other land (darker)
+  3 = Exterior land
+  4 = Exterior water
+
+Fractional-order mapping (set in the solver .prm by user_index):
+  land  (ids 1, 3) → s_land
+  water (ids 2, 4) → s_water
 """
 
 import gmsh
@@ -259,9 +262,11 @@ def generate_ma_mesh(
 
 def _write_vtk_with_regions(gmsh, vtk_file, ma_surf, ocean_surf, ext_surf):
     """
-    Write VTK with 5 region IDs:
-      1 = MA land,  2 = int water,  3 = int other land,
-      4 = ext water,  5 = ext other land
+    Write VTK with 4 region IDs (land/water, interior/exterior):
+      1 = interior land (MA land + NH/RI land, merged),
+      2 = interior water,
+      3 = exterior land,
+      4 = exterior water
     """
     node_tags, node_coords, _ = gmsh.model.mesh.getNodes()
     tag_to_idx = {int(t): i for i, t in enumerate(node_tags)}
@@ -288,25 +293,25 @@ def _write_vtk_with_regions(gmsh, vtk_file, ma_surf, ocean_surf, ext_surf):
                     regions.append(region_id)
 
     _collect(ma_surf, 1)
-    _collect(ocean_surf, 0, classify=True, water_id=2, land_id=3)
-    _collect(ext_surf,  0, classify=True, water_id=4, land_id=5)
+    _collect(ocean_surf, 0, classify=True, water_id=2, land_id=1)
+    _collect(ext_surf,  0, classify=True, water_id=4, land_id=3)
 
     n_tri = len(triangles)
     print(f"VTK: {n_nodes} nodes, {n_tri} triangles")
-    print(f"     MA land={regions.count(1)}, "
-          f"int water={regions.count(2)}, int land={regions.count(3)}, "
-          f"ext water={regions.count(4)}, ext land={regions.count(5)}")
+    print(f"     interior land={regions.count(1)}, "
+          f"interior water={regions.count(2)}, "
+          f"exterior land={regions.count(3)}, "
+          f"exterior water={regions.count(4)}")
 
     region_rgb = {
-        1: (34, 139, 34),       # forest green  – MA land
+        1: (34, 139, 34),       # forest green  – interior land (MA + NH/RI)
         2: (135, 186, 230),     # light blue    – interior water
-        3: (222, 184, 135),     # tan           – interior other land
+        3: (150, 115, 75),      # dark brown    – exterior land
         4: (55, 95, 140),       # dark blue     – exterior water
-        5: (150, 115, 75),      # dark brown    – exterior other land
     }
 
     with open(vtk_file, "w") as f:
-        f.write("# vtk DataFile Version 2.0\n")
+        f.write("# vtk DataFile Version 3.0\n")
         f.write("Eastern MA mesh - land / water / other-land / exterior\n")
         f.write("ASCII\n")
         f.write("DATASET UNSTRUCTURED_GRID\n")
@@ -320,7 +325,9 @@ def _write_vtk_with_regions(gmsh, vtk_file, ma_surf, ocean_surf, ext_surf):
         for _ in range(n_tri):
             f.write("5\n")
         f.write(f"\nCELL_DATA {n_tri}\n")
-        f.write("SCALARS Region int 1\n")
+        # deal.II's GridIn::read_vtk only reads a cell scalar named
+        # "MaterialID"; the region ids (1-4) are stored there.
+        f.write("SCALARS MaterialID int 1\n")
         f.write("LOOKUP_TABLE default\n")
         for r in regions:
             f.write(f"{r}\n")

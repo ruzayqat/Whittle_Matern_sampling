@@ -557,28 +557,32 @@ namespace dealii
             prm->triangulation_parameters.n_global_refinements);
           // Now we have to define the material id for the computational
           // purpose. The original material id will be moved to the user flags
+          // 4-region land/water scheme (see generate_ma_mesh.py):
+          //   1 = interior land (MA + NH/RI),  2 = interior water,
+          //   3 = exterior land,               4 = exterior water.
+          // user_index selects the s(x) parsed function:
+          //   land  -> user_index {1, 3} -> s_land
+          //   water -> user_index {2, 4} -> s_water
+          // material_id marks the active (interior) vs exterior domain:
+          //   interior -> 0 (ids 1, 2),  exterior -> 1 (ids 3, 4).
           for (auto &cell : tria_serial.cell_iterators())
             {
               switch (cell->material_id())
                 {
-                  case 1: // MA area, interior of the domain
+                  case 1: // interior land (MA + NH/RI), interior of the domain
                     cell->set_user_index(1);
                     cell->set_material_id(0);
                     break;
-                  case 2: // MA near sea area, interior of the domain
+                  case 2: // interior water, interior of the domain
                     cell->set_user_index(2);
                     cell->set_material_id(0);
                     break;
-                  case 3: // Other states area, interior of the domain
+                  case 3: // exterior land, exterior of the domain
                     cell->set_user_index(3);
-                    cell->set_material_id(0);
-                    break;
-                  case 4: // Sea area, exterior of the domain
-                    cell->set_user_index(4);
                     cell->set_material_id(1);
                     break;
-                  case 5: // Other states area, exterior of the domain
-                    cell->set_user_index(5);
+                  case 4: // exterior water, exterior of the domain
+                    cell->set_user_index(4);
                     cell->set_material_id(1);
                     break;
                   default:

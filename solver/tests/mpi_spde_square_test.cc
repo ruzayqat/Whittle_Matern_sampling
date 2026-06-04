@@ -22,13 +22,17 @@
 #include <chrono>
 #include <map>
 
-// Direct LAPACK prototypes for inversion with optimal workspace
+// Direct LAPACK / BLAS prototypes
 extern "C"
 {
   void dgetrf_(const int *m, const int *n, double *a, const int *lda,
                int *ipiv, int *info);
   void dgetri_(const int *n, double *a, const int *lda, const int *ipiv,
                double *work, const int *lwork, int *info);
+  void dgemv_(const char *trans, int *m, int *n,
+              double *alpha, const double *a, int *lda,
+              const double *x, int *incx,
+              double *beta, double *y, int *incy);
 }
 
 #include "FractionalVO/MGSmootherPrimitive.h"
@@ -668,19 +672,53 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
   transfers.build(operators);
 
   // -----------------------------------------------------------------
-  // Helper: gather a distributed sparse matrix to a dense matrix
+  // Helper: gather a distributed sparse matrix to a *CSR* structure
   // on rank 0 via column-by-column vmult.  All ranks must participate.
+  // We avoid building the dense n x n version (which costs n^2 doubles).
   // -----------------------------------------------------------------
-  auto sparse_to_dense =
+  struct SparseCSR
+  {
+    std::vector<int>    row_ptr;
+    std::vector<int>    col_ind;
+    std::vector<double> vals;
+    unsigned int        n = 0;
+
+    // y = A * x (length n each)
+    void apply(const double *x, double *y) const
+    {
+      for (unsigned int i = 0; i < n; ++i)
+        {
+          double s = 0.0;
+          const int kbeg = row_ptr[i], kend = row_ptr[i + 1];
+          for (int k = kbeg; k < kend; ++k)
+            s += vals[k] * x[col_ind[k]];
+          y[i] = s;
+        }
+    }
+
+    void clear()
+    {
+      row_ptr.clear(); row_ptr.shrink_to_fit();
+      col_ind.clear(); col_ind.shrink_to_fit();
+      vals.clear();    vals.shrink_to_fit();
+      n = 0;
+    }
+  };
+
+  auto sparse_to_csr_rank0 =
     [&](const TrilinosWrappers::SparseMatrix &sparse,
         const unsigned int                    n,
-        const IndexSet &owned) -> LAPACKFullMatrix<double> {
-    LAPACKFullMatrix<double> dense(n, n);
+        const IndexSet &owned) -> SparseCSR {
+    SparseCSR csr;
+    csr.n = n;
+
+    // Per-row buffer of (col, value) pairs on rank 0
+    std::vector<std::vector<std::pair<int, double>>> rows;
+    if (rank == 0) rows.assign(n, {});
+
     TrilinosWrappers::MPI::Vector e(owned, mpi_comm);
     TrilinosWrappers::MPI::Vector col_out(owned, mpi_comm);
-
-    IndexSet all(n);
-    all.add_range(0, n);
+    IndexSet all(n); all.add_range(0, n);
     TrilinosWrappers::MPI::Vector col_gathered(all, mpi_comm);
 
     for (unsigned int j = 0; j < n; ++j)
@@ -696,21 +734,48 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
 
         if (rank == 0)
           for (unsigned int i = 0; i < n; ++i)
-            dense(i, j) = col_gathered[i];
+            {
+              const double v = col_gathered[i];
+              if (v != 0.0)
+                rows[i].emplace_back(static_cast<int>(j), v);
+            }
       }
-    return dense;
+
+    if (rank == 0)
+      {
+        csr.row_ptr.resize(n + 1, 0);
+        for (unsigned int i = 0; i < n; ++i)
+          csr.row_ptr[i + 1] = csr.row_ptr[i] +
+                               static_cast<int>(rows[i].size());
+        const int nnz = csr.row_ptr[n];
+        csr.col_ind.resize(nnz);
+        csr.vals.resize(nnz);
+        for (unsigned int i = 0; i < n; ++i)
+          {
+            int k = csr.row_ptr[i];
+            for (const auto &[j, v] : rows[i])
+              {
+                csr.col_ind[k] = j;
+                csr.vals[k]    = v;
+                ++k;
+              }
+          }
+      }
+    return csr;
   };
 
   // -----------------------------------------------------------------
   // Compute covariance C = A^{-1} M A^{-T} = G M G^T  (G = A^{-1})
   //
-  // Steps per level:
-  //   1. Build dense A via operator vmult on unit vectors (all ranks)
-  //   2. Build dense M from sparse interior mass (all ranks)
-  //   3. On rank 0: invert A → G, compute C = G M G^T
+  // Memory-conscious version:
+  //   - M is kept as sparse CSR (rank 0), never dense.
+  //   - C is built column-by-column without forming the dense G*M
+  //     intermediate.  Per-column cost: 1 sparse SpMV + 1 dgemv.
+  //   - A_dense (G) is freed immediately after C is done.
+  //   Peak rank-0 memory per level: G + C  =  2 * n^2 doubles.
   // -----------------------------------------------------------------
   std::map<unsigned int, LAPACKFullMatrix<double>> C_by_level;
-  std::map<unsigned int, LAPACKFullMatrix<double>> M_by_level;
+  std::map<unsigned int, SparseCSR>                M_csr_by_level;
   std::map<unsigned int, std::vector<Point<dim>>>  dof_coords_by_level;
 
   for (unsigned int l = min_level; l <= max_level; ++l)
@@ -786,14 +851,15 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
               A_dense(j, j) = 1.0;
         }
 
-      // --- Build dense interior mass matrix ---
+      // --- Build sparse interior mass on rank 0 (CSR) ---
       if (rank == 0)
-        std::cout << "    Building dense M ..." << std::endl;
+        std::cout << "    Building sparse M (CSR) ..." << std::endl;
 
       TrilinosWrappers::SparseMatrix mass_sparse;
       assemble_interior_mass_matrix(prob, mass_sparse);
-      LAPACKFullMatrix<double> M_dense =
-        sparse_to_dense(mass_sparse, n, owned);
+      SparseCSR M_csr = sparse_to_csr_rank0(mass_sparse, n, owned);
+      // Free the distributed Trilinos copy now (rank 0 keeps its CSR).
+      mass_sparse.clear();
 
       // --- Compute C = G M G^T on rank 0 ---
       if (rank == 0)
@@ -842,15 +908,41 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
           }
           auto t1 = std::chrono::steady_clock::now();
 
-          std::cout << "    Computing C = G M G^T ..." << std::endl;
-          LAPACKFullMatrix<double> GM(n, n);
-          A_dense.mmult(GM, M_dense); // GM = G * M
+          // ---- Compute C = G * M * G^T column by column ----
+          //   For each j:
+          //     v(k) = G(j,k)               (j-th row of G  = column j of G^T)
+          //     w    = M_csr * v            (sparse SpMV,  O(nnz))
+          //     C(:,j) = G * w              (dgemv,        O(n^2))
+          //
+          // Memory: G (n^2) + C (n^2) + 2*n vectors. No GM intermediate.
+          std::cout << "    Computing C = G M G^T (column-by-column, "
+                       "no dense GM) ..." << std::endl;
           LAPACKFullMatrix<double> C(n, n);
-          GM.mTmult(C, A_dense); // C = GM * G^T = G M G^T
+          std::vector<double>      v(n), w(n);
+          const double            *G   = &A_dense(0, 0); // column-major
+          int                      nn  = static_cast<int>(n);
+          const char               trN = 'N';
+          double                   one = 1.0, zero = 0.0;
+          int                      inc = 1;
+
+          for (unsigned int j = 0; j < n; ++j)
+            {
+              // Extract row j of G into v: G(j,k) lives at G[k*n + j].
+              for (unsigned int k = 0; k < n; ++k)
+                v[k] = G[static_cast<size_t>(k) * n + j];
+              // w = M * v
+              M_csr.apply(v.data(), w.data());
+              // C(:,j) = G * w  (dgemv into column j of C)
+              dgemv_(&trN, &nn, &nn, &one, G, &nn, w.data(), &inc,
+                     &zero, &C(0, j), &inc);
+            }
           auto t2 = std::chrono::steady_clock::now();
 
-          C_by_level[l] = std::move(C);
-          M_by_level[l] = std::move(M_dense);
+          // Free A_dense (G) now; no longer needed.
+          A_dense.reinit(0, 0);
+
+          C_by_level[l]     = std::move(C);
+          M_csr_by_level[l] = std::move(M_csr);
 
           const double inv_s =
             std::chrono::duration<double>(t1 - t0).count();
@@ -868,18 +960,19 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
   // -----------------------------------------------------------------
   // Consecutive-pair self-convergence: for each pair (l, l+1),
   //   delta = C_{l+1} - P C_l P^T
-  //   For a region R, extract DOF indices idx in R, then:
-  //     M_sub = M_global[idx, idx],  DC_sub = delta[idx, idx]
-  //     L_sub = chol(M_sub),  err = ||L_sub^T DC_sub L_sub||_F
+  // Weighted Frobenius norm as in MATLAB reference:
+  //   ||L^T delta L||_F, with M = L L^T
+  // and equivalently
+  //   ||M delta||_F^2 = tr(M delta M delta^T).
+  // We report full-domain first, then interior-region variants.
   // -----------------------------------------------------------------
   struct PairResult
   {
     unsigned int fine_level;
     unsigned int n_fine;
     double       err_global;
-    double       err_left;
-    double       err_right;
-    double       err_box05;
+    double       err_box_half;
+    double       err_box_quarter;
   };
   std::vector<PairResult> results;
 
@@ -923,101 +1016,213 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
       // --- Compute errors on rank 0 ---
       if (rank == 0)
         {
-          std::cout << "    Computing delta ..." << std::endl;
+          // Switch to multi-threaded BLAS for the dense work below.
+          const char *env_threads = std::getenv("DENSE_THREADS");
+          const int   mkl_threads = env_threads ? std::atoi(env_threads) : 52;
+          omp_set_num_threads(mkl_threads);
+          mkl_set_num_threads(mkl_threads);
 
-          // C_proj = P * C_coarse * P^T
+          std::cout << "    Computing delta = C_f - P C_c P^T ..."
+                    << std::endl;
+
+          // PC = P * C_coarse  (n_fine x n_coarse)
           LAPACKFullMatrix<double> PC(n_fine, n_coarse);
-          P.mmult(PC, C_by_level[l - 1]); // PC = P * C_c
-          LAPACKFullMatrix<double> PCP(n_fine, n_fine);
-          PC.mTmult(PCP, P); // PCP = PC * P^T
+          P.mmult(PC, C_by_level[l - 1]);
 
-          // delta = C_fine - PCP  (full size n_fine x n_fine)
-          FullMatrix<double> delta(n_fine, n_fine);
-          for (unsigned int i = 0; i < n_fine; ++i)
+          // Coarse data no longer needed (no further pair uses level l-1).
+          C_by_level.erase(l - 1);
+          M_csr_by_level[l - 1].clear();
+          M_csr_by_level.erase(l - 1);
+
+          // delta := P C_coarse P^T  (allocate the n_fine^2 buffer here)
+          LAPACKFullMatrix<double> delta(n_fine, n_fine);
+          PC.mTmult(delta, P);
+
+          // Free P and PC immediately.
+          PC.reinit(0, 0);
+          P.reinit(0, 0);
+
+          // delta := C_fine - delta  (in place)
+          {
+            const auto &Cf = C_by_level[l];
             for (unsigned int j = 0; j < n_fine; ++j)
-              delta(i, j) = C_by_level[l](i, j) - PCP(i, j);
+              for (unsigned int i = 0; i < n_fine; ++i)
+                delta(i, j) = Cf(i, j) - delta(i, j);
+          }
 
-          // --- Sub-block Cholesky-weighted Frobenius norm ---
-          // For a set of DOF indices idx, extract sub-blocks:
-          //   M_sub = M_global[idx, idx],  DC_sub = delta[idx, idx]
-          //   L_sub = chol(M_sub, 'lower')
-          //   err   = || L_sub^T * DC_sub * L_sub ||_F
-          const auto &M_fine = M_by_level[l];
-          const auto &pts    = dof_coords_by_level[l];
+          // If this is the last pair, free the fine covariance now: it is
+          // no longer needed and dominates rank-0 memory at the highest
+          // level (e.g. ~138 GB at L5).
+          if (l == max_level)
+            {
+              C_by_level.erase(l);
+            }
 
+          // --- Region index sets ---
+          // M_fine diagonal entries are needed to detect constrained
+          // (boundary) DOFs.  Pull them out of the CSR once.
+          const auto &M_csr = M_csr_by_level[l];
+          const auto &pts   = dof_coords_by_level[l];
+          std::vector<double> M_diag(n_fine, 0.0);
+          for (unsigned int i = 0; i < n_fine; ++i)
+            for (int k = M_csr.row_ptr[i]; k < M_csr.row_ptr[i + 1]; ++k)
+              if (M_csr.col_ind[k] == static_cast<int>(i))
+                {
+                  M_diag[i] = M_csr.vals[k];
+                  break;
+                }
+
+          // Interior subboxes: half- and quarter-size of the interior
+          // domain.  The interior is [-D, D]^2 with D = domain_size from
+          // the parameter file.  We use D from the corner DOF support
+          // (largest |x|,|y|) so the test adapts automatically when the
+          // .prm file is changed.
+          double D = 0.0;
+          for (unsigned int i = 0; i < n_fine; ++i)
+            if (M_diag[i] >= 1e-15)
+              for (unsigned int d = 0; d < dim; ++d)
+                D = std::max(D, std::abs(pts[i][d]));
+          const double half_side    = 0.5 * D;
+          const double quarter_side = 0.25 * D;
+
+          std::vector<unsigned int> idx_box_half, idx_box_quarter;
+          for (unsigned int i = 0; i < n_fine; ++i)
+            {
+              if (M_diag[i] < 1e-15)
+                continue;
+              bool in_half = true, in_quarter = true;
+              for (unsigned int d = 0; d < dim; ++d)
+                {
+                  if (std::abs(pts[i][d]) > half_side)    in_half    = false;
+                  if (std::abs(pts[i][d]) > quarter_side) in_quarter = false;
+                }
+              if (in_half)    idx_box_half.push_back(i);
+              if (in_quarter) idx_box_quarter.push_back(i);
+            }
+
+          std::cout << "    interior_side=" << D
+                    << " n_box_half(side=" << half_side
+                    << ")=" << idx_box_half.size()
+                    << " n_box_quarter(side=" << quarter_side
+                    << ")=" << idx_box_quarter.size() << std::endl;
+
+          // ---------------------------------------------------------
+          // Subblock weighted Frobenius norm.
+          //   ||L_sub^T DC_sub L_sub||_F^2
+          //     = tr( (M_sub * DC_sub)^2 )                  (DC sym)
+          //     = sum_{a,b in idx} B(a,b) * B(b,a)
+          //   where B = M_sub * DC_sub.
+          //
+          // We extract M_sub (sparse-restricted -> dense) and the
+          // DC_sub block from delta.  Subblock dense buffers are kept
+          // alive only inside this lambda.
+          //
+          // Memory while inside lambda: M_sub + DC_sub + B = 3 m^2.
+          //   At L5 box (m ~ 33k): ~26 GB on top of delta.
+          // ---------------------------------------------------------
           auto subblock_frob =
             [&](const std::vector<unsigned int> &idx) -> double {
             const unsigned int m = idx.size();
+            if (m == 0)
+              return 0.0;
+
+            // Build a position map: global -> local-index-in-idx (or -1).
+            std::vector<int> pos(n_fine, -1);
+            for (unsigned int a = 0; a < m; ++a)
+              pos[idx[a]] = static_cast<int>(a);
+
+            // M_sub from CSR restriction (m x m, dense).
             LAPACKFullMatrix<double> M_sub(m, m);
+            for (unsigned int a = 0; a < m; ++a)
+              {
+                const unsigned int gi = idx[a];
+                for (int k = M_csr.row_ptr[gi]; k < M_csr.row_ptr[gi + 1];
+                     ++k)
+                  {
+                    const int gj = M_csr.col_ind[k];
+                    const int b  = pos[gj];
+                    if (b >= 0)
+                      M_sub(a, static_cast<unsigned int>(b)) = M_csr.vals[k];
+                  }
+              }
+
+            // DC_sub from delta restriction (m x m).
             LAPACKFullMatrix<double> DC_sub(m, m);
-            for (unsigned int a = 0; a < m; ++a)
-              for (unsigned int b = 0; b < m; ++b)
-                {
-                  M_sub(a, b)  = M_fine(idx[a], idx[b]);
-                  DC_sub(a, b) = delta(idx[a], idx[b]);
-                }
-            // Cholesky: M_sub = L L^T
-            M_sub.compute_cholesky_factorization();
-            // Solve L X = DC_sub  →  X = L^{-1} DC_sub
-            // Then W = X^T L  is not directly available.
-            // Instead use: ||L^T DC L||_F^2 = tr(M DC M DC)
-            // with the sub-block M and DC.
-            // B_sub = M_sub * DC_sub via BLAS (M_sub is in factored state,
-            //   so we rebuild it).
-            // Actually simpler: rebuild M_sub, use mmult.
-            LAPACKFullMatrix<double> M_sub2(m, m);
-            for (unsigned int a = 0; a < m; ++a)
-              for (unsigned int b = 0; b < m; ++b)
-                M_sub2(a, b) = M_fine(idx[a], idx[b]);
+            for (unsigned int b = 0; b < m; ++b)
+              for (unsigned int a = 0; a < m; ++a)
+                DC_sub(a, b) = delta(idx[a], idx[b]);
+
+            // B = M_sub * DC_sub  (m x m, dgemm via deal.II)
             LAPACKFullMatrix<double> B(m, m);
-            M_sub2.mmult(B, DC_sub);
-            double trace = 0.0;
-            for (unsigned int a = 0; a < m; ++a)
-              for (unsigned int b = 0; b < m; ++b)
-                trace += B(a, b) * B(b, a);
-            return std::sqrt(std::max(trace, 0.0));
+            M_sub.mmult(B, DC_sub);
+
+            // Free M_sub and DC_sub right away.
+            M_sub.reinit(0, 0);
+            DC_sub.reinit(0, 0);
+
+            double fro_sq = 0.0;
+            for (unsigned int b = 0; b < m; ++b)
+              for (unsigned int a = 0; a < m; ++a)
+                fro_sq += B(a, b) * B(b, a);
+            return std::sqrt(std::max(fro_sq, 0.0));
           };
 
-          // Build index sets for each region
-          std::vector<unsigned int> idx_all, idx_left, idx_right, idx_box;
-          for (unsigned int i = 0; i < n_fine; ++i)
-            {
-              // Skip boundary / constrained DOFs (M diagonal ~ 0)
-              if (M_fine(i, i) < 1e-15)
-                continue;
-              idx_all.push_back(i);
-              if (pts[i][0] <= 0.0)
-                idx_left.push_back(i);
-              if (pts[i][0] > 0.0)
-                idx_right.push_back(i);
-              bool in_box = true;
-              for (unsigned int d = 0; d < dim; ++d)
-                if (std::abs(pts[i][d]) > 0.5)
-                  in_box = false;
-              if (in_box)
-                idx_box.push_back(i);
-            }
-
-          std::cout << "    n_all=" << idx_all.size()
-                    << " n_left=" << idx_left.size()
-                    << " n_right=" << idx_right.size()
-                    << " n_box=" << idx_box.size() << std::endl;
-
           PairResult pr;
-          pr.fine_level  = l;
-          pr.n_fine      = n_fine;
-          pr.err_global  = subblock_frob(idx_all);
-          pr.err_left    = subblock_frob(idx_left);
-          pr.err_right   = subblock_frob(idx_right);
-          pr.err_box05   = subblock_frob(idx_box);
+          pr.fine_level = l;
+          pr.n_fine     = n_fine;
+
+          // Compute interior subblock norms first while delta still holds
+          // the raw covariance difference.
+          std::cout << "    Computing subblock(box_half) ..." << std::endl;
+          pr.err_box_half = subblock_frob(idx_box_half);
+          std::cout << "    Computing subblock(box_quarter) ..." << std::endl;
+          pr.err_box_quarter = subblock_frob(idx_box_quarter);
+
+          // -----------------------------------------------------------
+          // Full-domain weighted Frobenius via in-place trick.
+          //
+          // Want ||L^T delta L||_F^2 = tr((M*delta)^2)  (delta symmetric).
+          // Let X := M * delta (dense n x n).  We avoid an extra n^2
+          // buffer by overwriting delta column-by-column with M * (its
+          // own column).  After the loop, delta holds X.
+          //
+          // Memory during this step:  delta (n^2) + 2 vectors of size n.
+          // -----------------------------------------------------------
+          std::cout << "    Computing full-domain frob (in-place X = M*delta) "
+                       "..." << std::endl;
+          {
+            std::vector<double> col_in(n_fine), col_out(n_fine);
+            for (unsigned int j = 0; j < n_fine; ++j)
+              {
+                for (unsigned int i = 0; i < n_fine; ++i)
+                  col_in[i] = delta(i, j);
+                M_csr.apply(col_in.data(), col_out.data());
+                for (unsigned int i = 0; i < n_fine; ++i)
+                  delta(i, j) = col_out[i];
+              }
+          }
+          // Now delta == X.
+          double fro_sq = 0.0;
+          for (unsigned int j = 0; j < n_fine; ++j)
+            for (unsigned int i = 0; i < n_fine; ++i)
+              fro_sq += delta(i, j) * delta(j, i);
+          pr.err_global = std::sqrt(std::max(fro_sq, 0.0));
+
+          // Free the n_fine x n_fine delta buffer.
+          delta.reinit(0, 0);
+
           results.push_back(pr);
 
-          std::cout << "  CovSelfConv pair (" << l - 1 << "," << l
+          std::cout << "  CovSelfConv(full) pair (" << l - 1 << "," << l
                     << "): ndofs=" << n_fine
-                    << " err_global=" << pr.err_global
-                    << " err_left=" << pr.err_left
-                    << " err_right=" << pr.err_right
-                    << " err_box05=" << pr.err_box05 << std::endl;
+                    << " err_global=" << pr.err_global << std::endl;
+          std::cout << "  CovSelfConv(interior) pair (" << l - 1 << "," << l
+                    << "): err_box_half=" << pr.err_box_half
+                    << " err_box_quarter=" << pr.err_box_quarter
+                    << std::endl;
+
+          omp_set_num_threads(1);
+          mkl_set_num_threads(1);
         }
     }
 
@@ -1032,38 +1237,61 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
 
       ofs << "# Covariance self-convergence: "
              "||L^T (C_f - P C_c P^T) L||_F\n";
-      ofs << "# pair_fine ndofs err_global err_left err_right err_box05\n";
+      ofs << "# Full-domain errors first\n";
+      ofs << "# pair_fine ndofs err_global\n";
       for (const auto &pr : results)
         ofs << pr.fine_level << " " << pr.n_fine << " " << pr.err_global
-            << " " << pr.err_left << " " << pr.err_right << " "
-            << pr.err_box05 << "\n";
+            << "\n";
+
+      ofs << "# Interior-region errors (reported separately)\n";
+      ofs << "# pair_fine ndofs err_box_half err_box_quarter\n";
+      for (const auto &pr : results)
+        ofs << pr.fine_level << " " << pr.n_fine << " " << pr.err_box_half
+            << " " << pr.err_box_quarter << "\n";
 
       // Consecutive-pair rates
       if (results.size() > 1)
         {
-          ofs << "# Rates (consecutive-pair log2 ratio)\n";
-          ofs << "# pair_fine rate_global rate_left rate_right rate_box05\n";
+          ofs << "# Rates use ndofs-based denominator:"
+                 " -log(e_i/e_{i-1})/(0.5*log(N_i/N_{i-1}))\n";
+          ofs << "# pair_fine ndofs_i ndofs_im1 rate_global\n";
           for (size_t i = 1; i < results.size(); ++i)
             {
-              double rg =
-                -std::log(results[i].err_global / results[i - 1].err_global) /
-                std::log(2.0);
-              double rl =
-                -std::log(results[i].err_left / results[i - 1].err_left) /
-                std::log(2.0);
-              double rr =
-                -std::log(results[i].err_right / results[i - 1].err_right) /
-                std::log(2.0);
-              double rb =
-                -std::log(results[i].err_box05 / results[i - 1].err_box05) /
-                std::log(2.0);
-              ofs << results[i].fine_level << " " << rg << " " << rl << " "
-                  << rr << " " << rb << "\n";
+              const double n_i   = static_cast<double>(results[i].n_fine);
+              const double n_im1 = static_cast<double>(results[i - 1].n_fine);
+              const double denom = 0.5 * std::log(n_i / n_im1);
 
-              std::cout << "  CovRate pair=(" << results[i].fine_level - 1
+              const double rg =
+                -std::log(results[i].err_global / results[i - 1].err_global) /
+                denom;
+              const double rh =
+                -std::log(results[i].err_box_half /
+                          results[i - 1].err_box_half) /
+                denom;
+              const double rq =
+                -std::log(results[i].err_box_quarter /
+                          results[i - 1].err_box_quarter) /
+                denom;
+
+              ofs << results[i].fine_level << " " << results[i].n_fine << " "
+                  << results[i - 1].n_fine << " " << rg << "\n";
+              std::cout << "  CovRate(full) pair=(" << results[i].fine_level - 1
                         << "," << results[i].fine_level
-                        << "): global=" << rg << " left=" << rl
-                        << " right=" << rr << " box05=" << rb << std::endl;
+                        << "): global=" << rg << " (denom=" << denom
+                        << ")" << std::endl;
+
+              if (i == 1)
+                {
+                  ofs << "# pair_fine ndofs_i ndofs_im1 rate_box_half"
+                         " rate_box_quarter\n";
+                }
+              ofs << results[i].fine_level << " " << results[i].n_fine << " "
+                  << results[i - 1].n_fine << " " << rh << " " << rq << "\n";
+              std::cout << "  CovRate(interior) pair=("
+                        << results[i].fine_level - 1 << ","
+                        << results[i].fine_level
+                        << "): box_half=" << rh
+                        << " box_quarter=" << rq << std::endl;
             }
         }
 

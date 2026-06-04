@@ -25,6 +25,7 @@ set(_mpi_tests
 	mpi_random_test.cc
 	mpi_ma_test.cc
 	mpi_spde_square_test.cc
+	mpi_spde_line_cov_test.cc
 )
 set(_mpi_source_tests
 	${_mpi_main}

@@ -62,6 +62,7 @@ TestParameters<dim>::TestParameters()
   multigrid_parameters.add_parameters(*this);
   constant_order_parameters.add_parameters(*this);
   constants.add_parameters(*this);
+  covariance_parameters.add_parameters(*this);
 
   this->enter_subsection("Diffusion Function");
   diffusion.declare_parameters(*this, dim);

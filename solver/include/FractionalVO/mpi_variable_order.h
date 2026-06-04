@@ -62,6 +62,11 @@ public:
     assemble_system();
   }
 
+  // Inverse-problem mode: assemble A(theta), then compute and write the
+  // covariance Sigma = P A^{-1} M A^{-1} P^T at the observation DoFs.
+  void
+  run_covariance();
+
   dealii::TimerOutput &
   get_timer()
   {

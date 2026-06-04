@@ -43,10 +43,13 @@
 #include <h2opus/distributed/distributed_hgemv.h>
 #include <h2opus/distributed/distributed_horthog.h>
 
+#include <array>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <map>
 
+#include "FractionalVO/MGSmootherPrimitive.h"
 #include "FractionalVO/MGSmootherPrimitive.h"
 #include "FractionalVO/dealii_utilities.h"
 #include "FractionalVO/gmsh_ellipse.h"
@@ -1624,6 +1627,216 @@ MPIVariableOrder<dim>::run()
   assemble_system();
   solve();
   output_results();
+}
+
+
+template <int dim>
+void
+MPIVariableOrder<dim>::run_covariance()
+{
+  // Build the grid and distribute DoFs (cheap); the expensive operator
+  // assembly is deferred until we actually need to solve.
+  make_grid();
+  setup_system();
+
+  const unsigned int this_rank =
+    Utilities::MPI::this_mpi_process(mpi_communicator);
+
+  // ---------------------------------------------------------------------
+  // 1. Export interior DoF support points and a land/water tag.
+  //    Tag: 1 = land (adjacent interior cell user_index in {1,3}),
+  //         2 = water (user_index in {2,4}). Exterior-only DoFs are skipped.
+  // ---------------------------------------------------------------------
+  std::map<types::global_dof_index, Point<dim>> support_points;
+  DoFTools::map_dofs_to_support_points(mapping, dof_handler, support_points);
+
+  std::map<types::global_dof_index, unsigned int> dof_land_count;
+  std::map<types::global_dof_index, unsigned int> dof_water_count;
+  std::vector<types::global_dof_index> cell_dofs(fe.dofs_per_cell);
+  for (const auto &cell : dof_handler.active_cell_iterators())
+    if (cell->is_locally_owned() && cell->material_id() != 1)
+      {
+        cell->get_dof_indices(cell_dofs);
+        const unsigned int ui      = cell->user_index();
+        const bool         is_land = (ui == 1 || ui == 3);
+        for (const auto d : cell_dofs)
+          {
+            if (is_land)
+              dof_land_count[d] += 1;
+            else
+              dof_water_count[d] += 1;
+          }
+      }
+
+  // (global_index, x, y, tag) for locally-owned interior DoFs.
+  std::vector<std::array<double, 4>> local_rows;
+  for (const auto &kv : support_points)
+    {
+      const auto gi = kv.first;
+      if (!locally_owned_dofs.is_element(gi))
+        continue;
+      const unsigned int land =
+        dof_land_count.count(gi) ? dof_land_count[gi] : 0;
+      const unsigned int water =
+        dof_water_count.count(gi) ? dof_water_count[gi] : 0;
+      if (land == 0 && water == 0)
+        continue; // exterior-only DoF
+      const double tag = (land >= water) ? 1.0 : 2.0;
+      local_rows.push_back(
+        {static_cast<double>(gi), kv.second[0], kv.second[1], tag});
+    }
+
+  const auto all_rows = Utilities::MPI::gather(mpi_communicator, local_rows, 0);
+  if (this_rank == 0)
+    {
+      std::ofstream out(prm->covariance_parameters.dof_support_points_file);
+      out << std::setprecision(12);
+      out << "# global_dof_index x y tag(1=land,2=water)\n";
+      for (const auto &chunk : all_rows)
+        for (const auto &r : chunk)
+          out << static_cast<long long>(r[0]) << ' ' << r[1] << ' ' << r[2]
+              << ' ' << static_cast<int>(r[3]) << '\n';
+      pcout << "Wrote DoF support points to "
+            << prm->covariance_parameters.dof_support_points_file << std::endl;
+    }
+
+  // If no observation list is provided, we only export the support points.
+  const std::string obs_file =
+    prm->covariance_parameters.observation_dof_file;
+  if (obs_file.empty())
+    {
+      pcout << "No observation dof file provided; exported support points only."
+            << std::endl;
+      return;
+    }
+
+  // ---------------------------------------------------------------------
+  // 2. Read observation DoF indices (rank 0 reads, then broadcast).
+  // ---------------------------------------------------------------------
+  std::vector<types::global_dof_index> obs_dofs;
+  if (this_rank == 0)
+    {
+      std::ifstream in(obs_file);
+      AssertThrow(in, ExcMessage("Cannot open observation dof file: " +
+                                 obs_file));
+      types::global_dof_index j;
+      while (in >> j)
+        obs_dofs.push_back(j);
+    }
+  obs_dofs            = Utilities::MPI::broadcast(mpi_communicator, obs_dofs, 0);
+  const unsigned int n_obs = obs_dofs.size();
+  pcout << "Computing covariance at " << n_obs << " observation DoFs."
+        << std::endl;
+
+  // Now assemble the variable-order operator A(theta) (expensive H-matrix).
+  assemble_system();
+
+  // The operator's vmult adds the complement_matrix when the nonlocal
+  // boundary condition is disabled, so assemble it too (as run_disk does).
+  if (prm->triangulation_parameters.nonlocal_boundary_condition == false)
+    assemble_complement();
+
+  // ---------------------------------------------------------------------
+  // 3. Assemble the interior FE mass matrix M (material_id != 1).
+  //    This matches the noise model Cov(rhs) = M, so that
+  //    Cov(u) = A^{-1} M A^{-1}.
+  // ---------------------------------------------------------------------
+  TrilinosWrappers::SparseMatrix mass_matrix;
+  {
+    DynamicSparsityPattern dsp(locally_relevant_dofs);
+    DoFTools::make_sparsity_pattern(dof_handler,
+                                    dsp,
+                                    far_field_constraints,
+                                    false);
+    SparsityTools::distribute_sparsity_pattern(dsp,
+                                               locally_owned_dofs,
+                                               mpi_communicator,
+                                               locally_relevant_dofs);
+    mass_matrix.reinit(locally_owned_dofs,
+                       locally_owned_dofs,
+                       dsp,
+                       mpi_communicator);
+
+    FEValues<dim>      fev(mapping,
+                     fe,
+                     quadrature_formula,
+                     update_values | update_JxW_values);
+    const unsigned int dpc = fe.dofs_per_cell;
+    FullMatrix<double> cell_m(dpc, dpc);
+    std::vector<types::global_dof_index> idx(dpc);
+    for (const auto &cell : dof_handler.active_cell_iterators())
+      if (cell->is_locally_owned() && cell->material_id() != 1)
+        {
+          fev.reinit(cell);
+          cell->get_dof_indices(idx);
+          cell_m = 0;
+          for (unsigned int q = 0; q < quadrature_formula.size(); ++q)
+            for (unsigned int i = 0; i < dpc; ++i)
+              for (unsigned int jj = 0; jj < dpc; ++jj)
+                cell_m(i, jj) += fev.shape_value(i, q) *
+                                 fev.shape_value(jj, q) * fev.JxW(q);
+          far_field_constraints.distribute_local_to_global(cell_m,
+                                                           idx,
+                                                           mass_matrix);
+        }
+    mass_matrix.compress(VectorOperation::add);
+  }
+
+  // ---------------------------------------------------------------------
+  // 4. For each observation DoF j_k, solve A w_k = e_{j_k}.
+  // ---------------------------------------------------------------------
+  std::vector<TrilinosWrappers::MPI::Vector> W(n_obs);
+  for (unsigned int k = 0; k < n_obs; ++k)
+    {
+      rhs = 0;
+      if (locally_owned_dofs.is_element(obs_dofs[k]))
+        rhs[obs_dofs[k]] = 1.0;
+      rhs.compress(VectorOperation::insert);
+
+      if (k == 0)
+        {
+          // Diagnostic: verify the operator A is finite on the unit RHS.
+          TrilinosWrappers::MPI::Vector Ar(locally_owned_dofs,
+                                           mpi_communicator);
+          this->vmult(Ar, rhs);
+          pcout << "   [diag] |rhs|=" << rhs.l2_norm()
+                << "  |A*rhs|=" << Ar.l2_norm() << std::endl;
+        }
+
+      solve(); // solution <- A^{-1} rhs, constraints distributed inside
+
+      W[k].reinit(locally_owned_dofs, mpi_communicator);
+      W[k] = solution;
+      pcout << "   covariance column " << (k + 1) << "/" << n_obs << " done"
+            << std::endl;
+    }
+
+  // ---------------------------------------------------------------------
+  // 5. Sigma_{ab} = w_a^T M w_b  (global dot products are MPI-reduced).
+  // ---------------------------------------------------------------------
+  FullMatrix<double>            Sigma(n_obs, n_obs);
+  TrilinosWrappers::MPI::Vector Mw(locally_owned_dofs, mpi_communicator);
+  for (unsigned int b = 0; b < n_obs; ++b)
+    {
+      mass_matrix.vmult(Mw, W[b]);
+      for (unsigned int a = 0; a <= b; ++a)
+        {
+          const double v = W[a] * Mw;
+          Sigma(a, b)    = v;
+          Sigma(b, a)    = v;
+        }
+    }
+
+  if (this_rank == 0)
+    {
+      std::ofstream out(prm->covariance_parameters.covariance_output_file);
+      out << std::setprecision(14);
+      for (unsigned int a = 0; a < n_obs; ++a)
+        for (unsigned int b = 0; b < n_obs; ++b)
+          out << Sigma(a, b) << (b + 1 < n_obs ? ' ' : '\n');
+      pcout << "Wrote covariance (" << n_obs << "x" << n_obs << ") to "
+            << prm->covariance_parameters.covariance_output_file << std::endl;
+    }
 }
 
 
