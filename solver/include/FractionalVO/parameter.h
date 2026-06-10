@@ -30,7 +30,9 @@ public:
                             std::string  domain_mesh_file            = "",
                             double       concentric_inner_radius     = 1.0,
                             double       concentric_outer_radius     = 2.0,
-                            double       concentric_buffer_radius    = 3.0)
+                            double       concentric_buffer_radius    = 3.0,
+                            bool         use_graded_mesh             = false,
+                            double       mesh_grading_varsigma       = 1.0)
       : n_global_refinements(n_global_refinements)
       , mapping_degree(mapping_degree)
       , domain_type(domain_type)
@@ -40,6 +42,8 @@ public:
       , concentric_inner_radius(concentric_inner_radius)
       , concentric_outer_radius(concentric_outer_radius)
       , concentric_buffer_radius(concentric_buffer_radius)
+      , use_graded_mesh(use_graded_mesh)
+      , mesh_grading_varsigma(mesh_grading_varsigma)
     {}
 
     void
@@ -73,6 +77,12 @@ public:
           "Concentric buffer radius",
           concentric_buffer_radius,
           "Outer truncation radius used when Domain type is concentric");
+        prm.add_parameter("Use graded mesh",
+                          use_graded_mesh,
+                          "Generate a boundary-graded mesh (square domain only)");
+        prm.add_parameter("Mesh grading exponent",
+                          mesh_grading_varsigma,
+                          "Grading exponent varsigma >= 1 (1 = quasi-uniform)");
       }
       prm.leave_subsection();
     }
@@ -86,6 +96,8 @@ public:
     double       concentric_inner_radius;
     double       concentric_outer_radius;
     double       concentric_buffer_radius;
+    bool         use_graded_mesh;
+    double       mesh_grading_varsigma;
   };
 
 

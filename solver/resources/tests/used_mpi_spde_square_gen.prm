@@ -1006,8 +1006,14 @@ subsection Triangulation settings
   # The domain can be cube, l-shaped, cube slit or a msh-file using a relative
   # path
   set Domain type                  = cube  # default: disk
+
+  # Grading exponent varsigma >= 1 (1 = quasi-uniform)
+  set Mesh grading exponent        = 1
   set Nonlocal boundary condition  = false
   set Number of global refinements = 2
+
+  # Generate a boundary-graded mesh (square domain only)
+  set Use graded mesh              = false
 end
 
 
