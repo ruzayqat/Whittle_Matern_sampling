@@ -33,3 +33,5 @@ solver/resources/latex/*.log
 solver/resources/latex/output_files/
 solver/resources/latex/output_results/
 solver/resources/latex/*_sol_conv.png
+.cache/
+.claude/
