@@ -11,6 +11,7 @@ set(_tests
 	mg_tools_test.cc
 	quadrature_test.cc
 	variable_kernel_test.cc
+	gmsh_graded_rectangle_test.cc
 )
 set(_source_tests 
 	${_main}

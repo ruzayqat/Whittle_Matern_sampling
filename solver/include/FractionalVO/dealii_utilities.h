@@ -97,6 +97,15 @@ namespace dealii
     serial_grid_generator(Triangulation<dim> &tria_serial,
                           const std::shared_ptr<TestParameters<dim>> prm);
 
+    void
+    generate_gmsh_graded_square(double domain_size, double varsigma);
+
+    void
+    write_graded_rectangle_msh(const std::string &filename,
+                               double             domain_size,
+                               double             varsigma,
+                               double             h_bound);
+
     template <int dim>
     void
     convert_quad_to_simplex(const Triangulation<dim> &tria_quad,
