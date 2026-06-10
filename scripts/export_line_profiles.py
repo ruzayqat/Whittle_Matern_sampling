@@ -269,9 +269,10 @@ def export_experiment_b():
                             (RIGHT_COLOR, f'Right ($s={S_RIGHT}$)')])
 
     fig.suptitle(f'Square domain: $s_{{\\rm left}}={S_LEFT}$, $s_{{\\rm right}}={S_RIGHT}$, '
-                 f'$\\kappa={KAPPA}$', fontsize=20, y=0.98)
+                 f'$\\kappa={KAPPA}$', fontsize=20, y=1.01)
     pth = PROJECT_ROOT / 'docs' / 'experiment_b_line_profiles.pdf'
     fig.savefig(pth, bbox_inches='tight', dpi=150)
+    fig.tight_layout(rect=[0, 0, 1, 0.96])
     plt.close(fig)
     print(f"  Saved: {pth}")
     return True
@@ -380,9 +381,10 @@ def export_experiment_c():
         ])
 
     fig.suptitle(f'Concentric disks: $s_{{\\rm in}}={S_INNER}$, $s_{{\\rm out}}={S_OUTER}$, '
-                 f'$\\kappa={KAPPA}$', fontsize=20, y=0.98)
+                 f'$\\kappa={KAPPA}$', fontsize=20, y=1.01)
     pth = PROJECT_ROOT / 'docs' / 'experiment_c_line_profiles.pdf'
     fig.savefig(pth, bbox_inches='tight', dpi=150)
+    fig.tight_layout(rect=[0, 0, 1, 0.96])
     plt.close(fig)
     print(f"  Saved: {pth}")
     return True
@@ -571,9 +573,10 @@ def export_experiment_a():
         ])
 
     fig.suptitle(f'Multiply-connected domain: $s_{{\\rm land}}={S_LAND}$, '
-                 f'$s_{{\\rm water}}={S_WATER}$, $\\kappa={KAPPA}$', fontsize=20, y=0.98)
+                 f'$s_{{\\rm water}}={S_WATER}$, $\\kappa={KAPPA}$', fontsize=20, y=1.01)
     pth = PROJECT_ROOT / 'docs' / 'experiment_a_line_profiles.pdf'
     fig.savefig(pth, bbox_inches='tight', dpi=150)
+    fig.tight_layout(rect=[0, 0, 1, 0.96])
     plt.close(fig)
     print(f"  Saved: {pth}")
     return True

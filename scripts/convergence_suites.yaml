@@ -164,3 +164,31 @@ suites:
     output:
       data_pattern: "ma_samples_l{LEVEL}_line.csv"
       output_dir: "output_results"
+
+  # ---- Graded mesh covariance ----
+
+  square_covariance_graded:
+    description: "Square-domain covariance self-convergence with graded mesh"
+    test_filter: "MPISquareTest.GradedCovarianceSelfConvergence"
+    param_file: "mpi_spde_square_graded_test.prm"
+    category: convergence
+    s_values: []
+    grouped_levels:
+      - min_level: 2
+        max_level: 3
+        np: 4
+      - min_level: 3
+        max_level: 4
+        np: 8
+      - min_level: 4
+        max_level: 5
+        np: 16
+    env:
+      MIN_LEVEL: "{min_level}"
+      MAX_LEVEL: "{max_level}"
+      DAT_FILE: "{dat_file}"
+    defaults:
+      n_samples: 1
+    output:
+      data_pattern: "square_graded_cov_conv.dat"
+      output_dir: "output_files"
