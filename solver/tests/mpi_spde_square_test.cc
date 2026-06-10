@@ -4,6 +4,7 @@
 #include <deal.II/grid/grid_out.h>
 
 #include <deal.II/lac/lapack_full_matrix.h>
+#include <deal.II/lac/solver_gmres.h>
 #include <deal.II/lac/sparsity_tools.h>
 
 #include <deal.II/multigrid/mg_coarse.h>
@@ -1083,4 +1084,606 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
 
   if (rank == 0)
     std::cout << "CovarianceSelfConvergence done." << std::endl;
+}
+
+// ===========================================================================
+// Test 4: Monte Carlo covariance self-convergence on graded meshes.
+//   Uses Hutchinson trace estimation:  e_I^2 = (1/N) sum_k ||Pi_I M_f Delta z_k||^2
+//   where Delta = C_f - P C_c P^T,  C = A^{-1} M A^{-1},
+//   and Pi_I is the indicator for DOF subset I.
+//
+//   Each sample requires 4 CG solves (2 fine + 2 coarse) — no dense matrices.
+//
+//   Environment variables:
+//     MIN_LEVEL  - coarsest level
+//     MAX_LEVEL  - finest level
+//     DAT_FILE   - output file (default "square_graded_cov_conv.dat")
+//     PRM_FILE   - parameter file (default: mpi_spde_square_graded_test.prm)
+//     N_SAMPLES  - number of Hutchinson samples (default 100)
+// ===========================================================================
+TEST(MPISquareTest, GradedCovarianceSelfConvergence)
+{
+  const unsigned int dim = 2;
+
+  omp_set_num_threads(1);
+#ifdef HAS_MKL
+  mkl_set_num_threads(1);
+#endif
+
+  const char  *env_min      = std::getenv("MIN_LEVEL");
+  const char  *env_max      = std::getenv("MAX_LEVEL");
+  const char  *env_dat_file = std::getenv("DAT_FILE");
+  const char  *env_prm_file = std::getenv("PRM_FILE");
+  const char  *env_nsamples = std::getenv("N_SAMPLES");
+  unsigned int min_level    = env_min ? std::atoi(env_min) : 1;
+  unsigned int max_level    = env_max ? std::atoi(env_max) : 3;
+  const int    N            = env_nsamples ? std::atoi(env_nsamples) : 100;
+
+  const std::string prm_file =
+    env_prm_file ? env_prm_file :
+    RESOURCE_DIR "/tests/mpi_spde_square_graded_test.prm";
+
+  auto prm = std::make_shared<TestParameters<dim>>();
+  prm->initialize(prm_file,
+                  RESOURCE_DIR "/tests/used_graded_cov_conv.prm");
+
+  MGLevelObject<MPIVariableOrder<dim>> operators(min_level, max_level, prm);
+
+  const auto        &mpi_comm = operators[max_level].get_mpi_communicator();
+  const unsigned int rank     = Utilities::MPI::this_mpi_process(mpi_comm);
+
+  if (rank == 0)
+    std::cout << "GradedCovarianceSelfConvergence (MC): levels=" << min_level
+              << ".." << max_level << " N=" << N
+              << " prm=" << prm_file << std::endl;
+
+  // --- Assemble all levels (finest first for multigrid) ---
+  for (int l = max_level; l >= static_cast<int>(min_level); --l)
+    {
+      prm->triangulation_parameters.n_global_refinements = l;
+      operators[l].make_grid();
+      operators[l].setup_system();
+      operators[l].assemble_system();
+
+      if (rank == 0)
+        std::cout << "  level " << l
+                  << " ndofs=" << operators[l].get_dof_handler().n_dofs()
+                  << std::endl;
+    }
+
+  MGSimplexNestedTransfer<dim> transfers;
+  transfers.build(operators);
+
+  // --- Gather DOF coordinates per level (for subregion masks) ---
+  std::map<unsigned int, std::vector<Point<dim>>> dof_coords_by_level;
+  for (unsigned int l = min_level; l <= max_level; ++l)
+    {
+      auto       &prob  = operators[l];
+      const auto &dh    = prob.get_dof_handler();
+      const auto &owned = prob.get_locally_owned_dofs();
+      const auto  n     = dh.n_dofs();
+
+      auto local_map =
+        DoFTools::map_dofs_to_support_points(prob.get_fe_mapping(), dh);
+      std::vector<double> local_flat(n * dim, 0.0);
+      for (const auto &[dof_idx, pt] : local_map)
+        if (owned.is_element(dof_idx))
+          for (unsigned int d = 0; d < dim; ++d)
+            local_flat[dof_idx * dim + d] = pt[d];
+
+      std::vector<double> global_flat(n * dim, 0.0);
+      MPI_Reduce(local_flat.data(), global_flat.data(), n * dim, MPI_DOUBLE,
+                 MPI_SUM, 0, mpi_comm);
+
+      if (rank == 0)
+        {
+          std::vector<Point<dim>> pts(n);
+          for (unsigned int i = 0; i < n; ++i)
+            for (unsigned int d = 0; d < dim; ++d)
+              pts[i][d] = global_flat[i * dim + d];
+          dof_coords_by_level[l] = std::move(pts);
+        }
+    }
+
+  // --- Assemble interior mass matrices per level ---
+  std::map<unsigned int, TrilinosWrappers::SparseMatrix> M_by_level;
+  for (unsigned int l = min_level; l <= max_level; ++l)
+    assemble_interior_mass_matrix(operators[l], M_by_level[l], "", 0.0);
+
+  // --- Random vector generator (from spde_utilities) ---
+  dealii::spde::DistributedRandomVectorGenerator<dim> rng(mpi_comm, 0.0, 1.0);
+  rng.reseed(42);
+
+  struct PairResult
+  {
+    unsigned int fine_level;
+    unsigned int n_fine;
+    double       err_global;
+    double       err_left;
+    double       err_right;
+    double       err_box05;
+  };
+  std::vector<PairResult> results;
+
+  for (unsigned int l = min_level + 1; l <= max_level; ++l)
+    {
+      auto       &fine_op    = operators[l];
+      auto       &coarse_op  = operators[l - 1];
+      const auto &fine_owned   = fine_op.get_locally_owned_dofs();
+      const auto &coarse_owned = coarse_op.get_locally_owned_dofs();
+      const auto  n_fine   = fine_op.get_dof_handler().n_dofs();
+      const auto &M_fine   = M_by_level[l];
+      const auto &M_coarse = M_by_level[l - 1];
+
+
+      IndexSet all_fine(n_fine);
+      all_fine.add_range(0, n_fine);
+      TrilinosWrappers::MPI::Vector y_gathered(all_fine, mpi_comm);
+
+      double e2_global = 0, e2_left = 0, e2_right = 0, e2_box = 0;
+
+      // --- Fine-grid solve: CG (works with smooth RHS from generator) ---
+      auto solve_fine = [&](MPIVariableOrder<dim>                &op,
+                            TrilinosWrappers::MPI::Vector        &x,
+                            const TrilinosWrappers::MPI::Vector  &b) {
+        op.get_rhs() = b;
+        op.solve();       // CG from PRM, converges for smooth RHS
+        x = op.get_solution();
+      };
+      // --- Coarse-grid solve: CG ---
+      auto solve_coarse = [&](MPIVariableOrder<dim>                &op,
+                              TrilinosWrappers::MPI::Vector        &x,
+                              const TrilinosWrappers::MPI::Vector  &b) {
+        op.get_rhs() = b;
+        op.solve();
+        x = op.get_solution();
+      };
+
+      if (rank == 0)
+        std::cout << "  Pair (" << l - 1 << "," << l
+                  << "): n_fine=" << n_fine
+                  << " running " << N << " MC samples ..." << std::endl;
+
+      const auto t_start = std::chrono::steady_clock::now();
+
+      for (int k = 0; k < N; ++k)
+        {
+          // --- Random vector z (using spde_utilities generator) ---
+          TrilinosWrappers::MPI::Vector z(fine_owned, mpi_comm);
+          rng.get_distributed_random_rhs(
+            fine_op.get_dof_handler(),
+            fine_op.get_constraints(),
+            z);
+
+          // --- u_f = C_f z = A_f^{-1} M_f A_f^{-1} z  (2 solves) ---
+          TrilinosWrappers::MPI::Vector w(fine_owned, mpi_comm);
+          solve_fine(fine_op, w, z);
+
+          TrilinosWrappers::MPI::Vector v(fine_owned, mpi_comm);
+          M_fine.vmult(v, w);
+
+          TrilinosWrappers::MPI::Vector u_f(fine_owned, mpi_comm);
+          solve_fine(fine_op, u_f, v);
+
+          // --- u_c = C_c (P^T z)  (restrict + 2 coarse solves) ---
+          TrilinosWrappers::MPI::Vector z_c(coarse_owned, mpi_comm);
+          z_c = 0;
+          transfers.restrict_and_add(l, z_c, z);
+
+          // Quick sanity check on restricted vector
+          if (k == 0 && rank == 0)
+            std::cout << "    coarse: ||z_c||=" << z_c.l2_norm() << std::endl;
+
+          TrilinosWrappers::MPI::Vector w_c(coarse_owned, mpi_comm);
+          solve_coarse(coarse_op, w_c, z_c);
+
+          TrilinosWrappers::MPI::Vector v_c(coarse_owned, mpi_comm);
+          M_coarse.vmult(v_c, w_c);
+
+          TrilinosWrappers::MPI::Vector u_c(coarse_owned, mpi_comm);
+          solve_coarse(coarse_op, u_c, v_c);
+
+          // --- y = M_f u_f - M_f (P u_c) ---
+          TrilinosWrappers::MPI::Vector P_u_c(fine_owned, mpi_comm);
+          P_u_c = 0;
+          transfers.prolongate(l, P_u_c, u_c);
+
+          TrilinosWrappers::MPI::Vector M_u_f(fine_owned, mpi_comm);
+          M_fine.vmult(M_u_f, u_f);
+
+          TrilinosWrappers::MPI::Vector M_P_u_c(fine_owned, mpi_comm);
+          M_fine.vmult(M_P_u_c, P_u_c);
+
+          M_u_f -= M_P_u_c; // now M_u_f = y
+
+          // --- Global norm ---
+          e2_global += M_u_f.norm_sqr();
+
+          // --- Subregion norms (gather y to rank 0 for masking) ---
+          y_gathered = M_u_f;
+
+          if (rank == 0)
+            {
+              const auto &pts = dof_coords_by_level[l];
+              for (unsigned int i = 0; i < n_fine; ++i)
+                {
+                  const double yi2 = y_gathered[i] * y_gathered[i];
+                  if (pts[i][0] <= 0.0)
+                    e2_left += yi2;
+                  if (pts[i][0] > 0.0)
+                    e2_right += yi2;
+                  if (std::abs(pts[i][0]) <= 0.5 &&
+                      std::abs(pts[i][1]) <= 0.5)
+                    e2_box += yi2;
+                }
+            }
+        } // sample loop
+
+      const auto t_end = std::chrono::steady_clock::now();
+      const double elapsed =
+        std::chrono::duration<double>(t_end - t_start).count();
+
+      e2_global /= N;
+      e2_left   /= N;
+      e2_right  /= N;
+      e2_box    /= N;
+
+      PairResult pr;
+      pr.fine_level = l;
+      pr.n_fine     = n_fine;
+      pr.err_global = std::sqrt(e2_global);
+      pr.err_left   = std::sqrt(e2_left);
+      pr.err_right  = std::sqrt(e2_right);
+      pr.err_box05  = std::sqrt(e2_box);
+      results.push_back(pr);
+
+      if (rank == 0)
+        std::cout << "  GradedCovSelfConv pair (" << l - 1 << "," << l
+                  << "): ndofs=" << n_fine
+                  << " err_global=" << pr.err_global
+                  << " err_left=" << pr.err_left
+                  << " err_right=" << pr.err_right
+                  << " err_box05=" << pr.err_box05
+                  << " wall=" << elapsed << "s"
+                  << " (" << elapsed / N << "s/sample)" << std::endl;
+    } // level-pair loop
+
+  // --- Output ---
+  if (rank == 0)
+    {
+      std::string dat_path =
+        env_dat_file ? std::string(env_dat_file) : "square_graded_cov_conv.dat";
+      std::ofstream ofs(dat_path, std::ios::app);
+
+      ofs << "# Monte Carlo covariance self-convergence (N=" << N << ")\n";
+      ofs << "# pair_fine ndofs err_global err_left err_right err_box05\n";
+      for (const auto &pr : results)
+        ofs << pr.fine_level << " " << pr.n_fine << " "
+            << pr.err_global << " " << pr.err_left << " "
+            << pr.err_right << " " << pr.err_box05 << "\n";
+
+      if (results.size() > 1)
+        {
+          ofs << "# Rates (consecutive-pair log2 ratio)\n";
+          ofs << "# pair_fine rate_global rate_left rate_right rate_box05\n";
+          for (size_t i = 1; i < results.size(); ++i)
+            {
+              double rg = -std::log(results[i].err_global /
+                                    results[i - 1].err_global) /
+                          std::log(2.0);
+              double rl = -std::log(results[i].err_left /
+                                    results[i - 1].err_left) /
+                          std::log(2.0);
+              double rr = -std::log(results[i].err_right /
+                                    results[i - 1].err_right) /
+                          std::log(2.0);
+              double rb = -std::log(results[i].err_box05 /
+                                    results[i - 1].err_box05) /
+                          std::log(2.0);
+              ofs << results[i].fine_level << " " << rg << " " << rl << " "
+                  << rr << " " << rb << "\n";
+
+              std::cout << "  GradedCovRate pair=("
+                        << results[i].fine_level - 1 << ","
+                        << results[i].fine_level << "): global=" << rg
+                        << " left=" << rl << " right=" << rr
+                        << " box05=" << rb << std::endl;
+            }
+        }
+
+      ofs.close();
+    }
+
+  if (rank == 0)
+    std::cout << "GradedCovarianceSelfConvergence done." << std::endl;
+}
+
+// ===========================================================================
+// Test 5: GradedRectangleMeshVerification
+//   Verify structured graded rectangle mesh (quad -> simplex conversion).
+//   Uses the analytically-generated MSH2 file with tensor-product grading.
+//
+//   Environment variables:
+//     LEVEL     - refinement level (default 1)
+// ===========================================================================
+TEST(MPISquareTest, GradedRectangleMeshVerification)
+{
+  const unsigned int dim = 2;
+
+  const char  *env_level = std::getenv("LEVEL");
+  unsigned int level     = env_level ? std::atoi(env_level) : 1;
+
+  auto prm = std::make_shared<TestParameters<dim>>();
+  prm->initialize(RESOURCE_DIR "/tests/mpi_spde_rectangle_graded_test.prm",
+                  RESOURCE_DIR
+                  "/tests/used_mpi_spde_rectangle_graded_gen.prm");
+  prm->triangulation_parameters.n_global_refinements = level;
+
+  MPIVariableOrder<dim> problem(prm);
+
+  const auto        &mpi_comm = problem.get_mpi_communicator();
+  const unsigned int rank     = Utilities::MPI::this_mpi_process(mpi_comm);
+
+  if (rank == 0)
+    std::cout << "GradedRectangleMeshVerification: level=" << level
+              << std::endl;
+
+  problem.make_grid();
+
+  const auto &tria = problem.get_triangulation();
+  const double D   = prm->triangulation_parameters.domain_size;
+
+  struct ElemData
+  {
+    double h_T, dist, cx, cy;
+  };
+  std::vector<ElemData> local_data;
+
+  for (const auto &cell : tria.active_cell_iterators())
+    if (cell->is_locally_owned())
+      {
+        const Point<dim> c = cell->center();
+        double           h_T = 0.0;
+        for (unsigned int i = 0; i < cell->n_vertices(); ++i)
+          for (unsigned int j = i + 1; j < cell->n_vertices(); ++j)
+            h_T = std::max(
+              h_T, cell->vertex(i).distance(cell->vertex(j)));
+        double dist =
+          std::min({D + c[0], D - c[0], D + c[1], D - c[1]});
+        dist = std::max(dist, 0.0);
+        local_data.push_back({h_T, dist, c[0], c[1]});
+      }
+
+  const unsigned int       n_local = local_data.size();
+  std::vector<unsigned int> all_sizes;
+  if (rank == 0)
+    all_sizes.resize(Utilities::MPI::n_mpi_processes(mpi_comm));
+  MPI_Gather(&n_local, 1, MPI_UNSIGNED, all_sizes.data(), 1,
+             MPI_UNSIGNED, 0, mpi_comm);
+
+  std::vector<int> recvcounts, displs;
+  int              total = 0;
+  if (rank == 0)
+    {
+      recvcounts.resize(all_sizes.size());
+      displs.resize(all_sizes.size());
+      for (std::size_t i = 0; i < all_sizes.size(); ++i)
+        {
+          recvcounts[i] =
+            all_sizes[i] * sizeof(ElemData) / sizeof(double);
+          displs[i] = total;
+          total += recvcounts[i];
+        }
+    }
+
+  std::vector<double> sendbuf(n_local * 4), recvbuf;
+  for (unsigned int i = 0; i < n_local; ++i)
+    {
+      sendbuf[i * 4 + 0] = local_data[i].h_T;
+      sendbuf[i * 4 + 1] = local_data[i].dist;
+      sendbuf[i * 4 + 2] = local_data[i].cx;
+      sendbuf[i * 4 + 3] = local_data[i].cy;
+    }
+  if (rank == 0)
+    recvbuf.resize(total * sizeof(double) / sizeof(ElemData) * 4);
+  MPI_Gatherv(sendbuf.data(), n_local * 4, MPI_DOUBLE, recvbuf.data(),
+              recvcounts.data(), displs.data(), MPI_DOUBLE, 0, mpi_comm);
+
+  if (rank == 0)
+    {
+      const int            n = total * 4 / (int)sizeof(ElemData);
+      std::vector<ElemData> all_data;
+      for (int i = 0; i < n; ++i)
+        all_data.push_back({recvbuf[i * 4 + 0], recvbuf[i * 4 + 1],
+                            recvbuf[i * 4 + 2], recvbuf[i * 4 + 3]});
+
+      double min_h = 1e10, max_h = 0.0;
+      double min_h_int = 1e10, max_h_int = 0.0;
+      double min_h_ext = 1e10, max_h_ext = 0.0;
+      for (const auto &d : all_data)
+        {
+          min_h = std::min(min_h, d.h_T);
+          max_h = std::max(max_h, d.h_T);
+          const bool interior =
+            (std::abs(d.cx) <= D && std::abs(d.cy) <= D);
+          if (interior)
+            {
+              min_h_int = std::min(min_h_int, d.h_T);
+              max_h_int = std::max(max_h_int, d.h_T);
+            }
+          else
+            {
+              min_h_ext = std::min(min_h_ext, d.h_T);
+              max_h_ext = std::max(max_h_ext, d.h_T);
+            }
+        }
+
+      std::cout << "  n_elements       = " << all_data.size() << "\n";
+      std::cout << "  h_min            = " << min_h << "\n";
+      std::cout << "  h_max            = " << max_h << "\n";
+      std::cout << "  grading_ratio    = " << max_h / min_h << "\n";
+      std::cout << "  h_int_range      = [" << min_h_int << ", "
+                << max_h_int << "]\n";
+      std::cout << "  h_ext_range      = [" << min_h_ext << ", "
+                << max_h_ext << "]\n";
+      std::cout << "  int_grading_ratio = "
+                << max_h_int / min_h_int << "\n";
+
+      EXPECT_GT(all_data.size(), 100u);
+      EXPECT_GT(max_h / min_h, 1.5);
+      EXPECT_GT(max_h_int / min_h_int, 1.5);
+    }
+
+  if (rank == 0)
+    std::cout << "GradedRectangleMeshVerification done." << std::endl;
+}
+
+// ===========================================================================
+// Test: CGSolverDiagnostic
+//   Minimal test: assemble A at level 0, generate one Rademacher vector z,
+//   run CG manually with per-iteration diagnostics to understand solver
+//   behavior on non-smooth RHS.
+// ===========================================================================
+TEST(MPISquareTest, CGSolverDiagnostic)
+{
+  const unsigned int dim = 2;
+
+  const char *env_prm_file = std::getenv("PRM_FILE");
+  const std::string prm_file =
+    env_prm_file ? env_prm_file :
+    RESOURCE_DIR "/tests/mpi_spde_square_test.prm";
+
+  auto prm = std::make_shared<TestParameters<dim>>();
+  prm->initialize(prm_file,
+                  RESOURCE_DIR "/tests/used_cg_diag.prm");
+  prm->triangulation_parameters.n_global_refinements = 0;
+
+  MPIVariableOrder<dim> problem(prm);
+
+  const auto        &mpi_comm = problem.get_mpi_communicator();
+  const unsigned int rank     = Utilities::MPI::this_mpi_process(mpi_comm);
+
+  if (rank == 0)
+    std::cout << "\n=== CG Solver Diagnostic ===" << std::endl;
+
+  problem.make_grid();
+  problem.setup_system();
+  problem.assemble_system();
+
+  const unsigned int     n     = problem.get_dof_handler().n_dofs();
+  const dealii::IndexSet owned = problem.get_locally_owned_dofs();
+  if (rank == 0)
+    std::cout << "ndofs = " << n << " locally_owned = " << owned.n_elements()
+              << std::endl;
+
+  // --- Generate one Rademacher vector z ---
+  TrilinosWrappers::MPI::Vector z(owned, mpi_comm);
+  for (auto it = owned.begin(); it != owned.end(); ++it)
+    z[*it] = (std::rand() % 2) ? 1.0 : -1.0;
+  z.compress(VectorOperation::insert);
+
+  double z_norm = z.l2_norm();
+  if (rank == 0)
+    std::cout << "||z|| = " << z_norm << std::endl;
+
+  // --- Test 1: Check if vmult produces valid values ---
+  {
+    TrilinosWrappers::MPI::Vector Az(owned, mpi_comm);
+    problem.vmult(Az, z);
+    double Az_norm = Az.l2_norm();
+    if (rank == 0)
+      std::cout << "||A*z|| = " << Az_norm << " (nan=" << std::isnan(Az_norm)
+                << ")" << std::endl;
+
+    // Check inner product for symmetry test
+    TrilinosWrappers::MPI::Vector x(owned, mpi_comm);
+    for (auto it = owned.begin(); it != owned.end(); ++it)
+      x[*it] = (std::rand() % 2) ? 1.0 : -1.0;
+    x.compress(VectorOperation::insert);
+
+    TrilinosWrappers::MPI::Vector y(owned, mpi_comm);
+    for (auto it = owned.begin(); it != owned.end(); ++it)
+      y[*it] = (std::rand() % 2) ? 1.0 : -1.0;
+    y.compress(VectorOperation::insert);
+
+    TrilinosWrappers::MPI::Vector Ax(owned, mpi_comm);
+    problem.vmult(Ax, x);
+    TrilinosWrappers::MPI::Vector Ay(owned, mpi_comm);
+    problem.vmult(Ay, y);
+
+    double xAy = Ax * y;
+    double yAx = Ay * x;
+    if (rank == 0)
+      std::cout << "Symmetry test: x^T A y = " << xAy
+                << ", y^T A x = " << yAx
+                << ", diff = " << std::abs(xAy - yAx) << std::endl;
+  }
+
+  // --- Test 2: Run CG manually with residual logging ---
+  {
+    const double         abstol = prm->solver_parameters.abstol;
+    const unsigned int   maxiter = 10000;
+    SolverControl        ctrl(maxiter, abstol);
+    SolverCG<TrilinosWrappers::MPI::Vector> cg(ctrl);
+
+    // Log first 20 iterations
+    cg.connect([&](const unsigned int iter,
+                   const double       check,
+                   const TrilinosWrappers::MPI::Vector &) {
+      if (rank == 0 && (iter < 20 || iter % 500 == 0))
+        std::cout << "  CG iter " << iter << ": residual = " << check
+                  << " (nan=" << std::isnan(check) << ")" << std::endl;
+      return SolverControl::success;
+    });
+
+    TrilinosWrappers::MPI::Vector solution(owned, mpi_comm);
+    solution = 0;
+    try
+      {
+        cg.solve(problem, solution, z, PreconditionIdentity());
+        if (rank == 0)
+          std::cout << "CG converged in " << ctrl.last_step()
+                    << " iterations" << std::endl;
+      }
+    catch (std::exception &e)
+      {
+        if (rank == 0)
+          std::cout << "CG failed: " << e.what() << std::endl;
+      }
+  }
+
+  // --- Test 3: Try GMRES ---
+  {
+    const double         abstol = prm->solver_parameters.abstol;
+    const unsigned int   maxiter = 10000;
+    SolverControl        ctrl(maxiter, abstol);
+    SolverGMRES<TrilinosWrappers::MPI::Vector> gmres(ctrl);
+
+    gmres.connect([&](const unsigned int iter,
+                      const double       check,
+                      const TrilinosWrappers::MPI::Vector &) {
+      if (rank == 0 && (iter < 20 || iter % 500 == 0))
+        std::cout << "  GMRES iter " << iter << ": residual = " << check
+                  << " (nan=" << std::isnan(check) << ")" << std::endl;
+      return SolverControl::success;
+    });
+
+    TrilinosWrappers::MPI::Vector solution(owned, mpi_comm);
+    solution = 0;
+    try
+      {
+        gmres.solve(problem, solution, z, PreconditionIdentity());
+        if (rank == 0)
+          std::cout << "GMRES converged in " << ctrl.last_step()
+                    << " iterations" << std::endl;
+      }
+    catch (std::exception &e)
+      {
+        if (rank == 0)
+          std::cout << "GMRES failed: " << e.what() << std::endl;
+      }
+  }
+
+  if (rank == 0)
+    std::cout << "CGSolverDiagnostic done." << std::endl;
 }

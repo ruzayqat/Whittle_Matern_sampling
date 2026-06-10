@@ -89,6 +89,23 @@ MPIVariableOrder<dim>::make_grid()
   pcout << "   make grid ...\n";
   timer.enter_subsection("Make grid");
 
+  if (prm->triangulation_parameters.domain_type == "graded_square" && 
+      Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
+    GridTools::generate_gmsh_graded_square(
+      prm->triangulation_parameters.domain_size,
+      prm->triangulation_parameters.mesh_grading_varsigma);
+
+
+  if (prm->triangulation_parameters.domain_type == "graded_rectangle" && 
+      Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
+    GridTools::write_graded_rectangle_msh(
+      "graded_rectangle.msh",
+      prm->triangulation_parameters.domain_size,
+      prm->triangulation_parameters.mesh_grading_varsigma,
+      0.05 /* h_bound */);
+
+  MPI_Barrier(mpi_communicator);
+
   GridTools::serial_grid_generator<dim>(serial_triangulation, prm);
   H2OpusWrappers::serial_grid_partitioner<dim>(serial_triangulation,
                                                mpi_communicator,
@@ -340,6 +357,15 @@ MPIVariableOrder<dim>::setup_system()
   DoFRenumbering::cell_wise(serial_dof_handler, cell_order);
 
 
+
+  if (prm->triangulation_parameters.domain_type == "graded_rectangle" && 
+      Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
+    GridTools::write_graded_rectangle_msh(
+      "graded_rectangle.msh",
+      prm->triangulation_parameters.domain_size,
+      prm->triangulation_parameters.mesh_grading_varsigma,
+      0.05 /* h_bound */);
+
   MPI_Barrier(mpi_communicator);
 
   for (auto cell : dof_handler.active_cell_iterators())
@@ -390,6 +416,15 @@ MPIVariableOrder<dim>::setup_system()
   //     unsigned int ind       = (unsigned int)map_vector[i];
   //     vertex_to_dof_map[ind] = i;
   //   }
+
+  if (prm->triangulation_parameters.domain_type == "graded_rectangle" && 
+      Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
+    GridTools::write_graded_rectangle_msh(
+      "graded_rectangle.msh",
+      prm->triangulation_parameters.domain_size,
+      prm->triangulation_parameters.mesh_grading_varsigma,
+      0.05 /* h_bound */);
+
   MPI_Barrier(mpi_communicator);
   timer.leave_subsection();
 }
@@ -740,6 +775,15 @@ MPIVariableOrder<dim>::assemble_system()
   near_field_matrix.compress(VectorOperation::add);
   pcout << "NEAR FIELD NORM: " << near_field_matrix.frobenius_norm()
         << std::endl;
+
+  if (prm->triangulation_parameters.domain_type == "graded_rectangle" && 
+      Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
+    GridTools::write_graded_rectangle_msh(
+      "graded_rectangle.msh",
+      prm->triangulation_parameters.domain_size,
+      prm->triangulation_parameters.mesh_grading_varsigma,
+      0.05 /* h_bound */);
+
   // MPI_Barrier(mpi_communicator);
   timer.leave_subsection();
 
@@ -819,6 +863,15 @@ MPIVariableOrder<dim>::assemble_system()
 
   generateCompressedBasisTreeStructure(hmatrix, complete_tree, handle);
 
+
+  if (prm->triangulation_parameters.domain_type == "graded_rectangle" && 
+      Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
+    GridTools::write_graded_rectangle_msh(
+      "graded_rectangle.msh",
+      prm->triangulation_parameters.domain_size,
+      prm->triangulation_parameters.mesh_grading_varsigma,
+      0.05 /* h_bound */);
+
   MPI_Barrier(mpi_communicator);
   run_time += MPI_Wtime();
   pcout << "Hmatrix constructed in " << run_time << "s" << std::endl;
@@ -843,6 +896,15 @@ MPIVariableOrder<dim>::assemble_system()
                                                              handle);
   pcout << "HMATRIX NORM: " << hmatrix_norm << std::endl;
   h2opusDestroyDistributedHandle(handle);
+
+
+  if (prm->triangulation_parameters.domain_type == "graded_rectangle" && 
+      Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
+    GridTools::write_graded_rectangle_msh(
+      "graded_rectangle.msh",
+      prm->triangulation_parameters.domain_size,
+      prm->triangulation_parameters.mesh_grading_varsigma,
+      0.05 /* h_bound */);
 
   MPI_Barrier(mpi_communicator);
 
@@ -876,6 +938,15 @@ MPIVariableOrder<dim>::mpi_compute_density_values()
 {
   unsigned int rank = Utilities::MPI::this_mpi_process(mpi_communicator);
   // H-matrix for quadrature points
+
+  if (prm->triangulation_parameters.domain_type == "graded_rectangle" && 
+      Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
+    GridTools::write_graded_rectangle_msh(
+      "graded_rectangle.msh",
+      prm->triangulation_parameters.domain_size,
+      prm->triangulation_parameters.mesh_grading_varsigma,
+      0.05 /* h_bound */);
+
   MPI_Barrier(mpi_communicator);
 
   MPI_Comm subcommunicator;
@@ -1022,6 +1093,15 @@ MPIVariableOrder<dim>::mpi_compute_density_values()
     prm->fmm_parameters.n_slices,
     handle);
   generateCompressedBasisTreeStructure(quadhmatrix, complete_tree, handle);
+
+
+  if (prm->triangulation_parameters.domain_type == "graded_rectangle" && 
+      Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
+    GridTools::write_graded_rectangle_msh(
+      "graded_rectangle.msh",
+      prm->triangulation_parameters.domain_size,
+      prm->triangulation_parameters.mesh_grading_varsigma,
+      0.05 /* h_bound */);
 
   MPI_Barrier(mpi_communicator);
   run_time += MPI_Wtime();
@@ -1298,6 +1378,15 @@ MPIVariableOrder<dim>::output_results(const std::string &filename,
 
   // const unsigned int rank =
   // Utilities::MPI::this_mpi_process(mpi_communicator);
+
+  if (prm->triangulation_parameters.domain_type == "graded_rectangle" && 
+      Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
+    GridTools::write_graded_rectangle_msh(
+      "graded_rectangle.msh",
+      prm->triangulation_parameters.domain_size,
+      prm->triangulation_parameters.mesh_grading_varsigma,
+      0.05 /* h_bound */);
+
   // MPI_Barrier(mpi_communicator);
 
   // for (auto cell : dof_handler.active_cell_iterators())

@@ -14,6 +14,8 @@
 #include <deal.II/lac/trilinos_vector.h>
 
 #include <fstream>
+#include <gmsh.h>
+#include <iomanip>
 
 #include <Eigen/Dense>
 
@@ -305,6 +307,188 @@ namespace dealii
       return vertex_to_cell_map;
     }
 
+
+
+    /*
+    serial_grid_generator(Triangulation<dim> &tria_serial,
+
+    /* Generate graded_square.msh using Gmsh. Called before make_grid(), rank 0 only. */
+    void
+    generate_gmsh_graded_square(const double domain_size,
+                                const double varsigma)
+    {
+      const double D        = domain_size;
+      const double R        = D + 1.0;
+      const double h_bulk   = 2.0 * R / 8.0;
+      const double h_bound  = std::pow(h_bulk, varsigma) *
+                              std::pow(2.0 * D, 1.0 - varsigma);
+      const double exponent = 1.0 - 1.0 / varsigma;
+
+      gmsh::initialize();
+      gmsh::model::add("graded_square");
+
+      gmsh::model::geo::addPoint(-R, -R, 0, h_bulk, 1);
+      gmsh::model::geo::addPoint( R, -R, 0, h_bulk, 2);
+      gmsh::model::geo::addPoint( R,  R, 0, h_bulk, 3);
+      gmsh::model::geo::addPoint(-R,  R, 0, h_bulk, 4);
+
+      gmsh::model::geo::addLine(1, 2, 1);
+      gmsh::model::geo::addLine(2, 3, 2);
+      gmsh::model::geo::addLine(3, 4, 3);
+      gmsh::model::geo::addLine(4, 1, 4);
+
+      gmsh::model::geo::addCurveLoop({1, 2, 3, 4}, 1);
+      gmsh::model::geo::addPlaneSurface({1}, 1);
+      gmsh::model::geo::synchronize();
+
+      // Two-field approach: interior graded, exterior at h_bulk
+      // Field 1: interior grading + huge penalty in exterior
+      // Field 2: constant h_bulk everywhere
+      // Background = Min(Field[1], Field[2])
+      //   → interior: Min(graded, h_bulk) = graded  (since graded <= h_bulk)
+      //   → exterior: Min(~1e6,  h_bulk) = h_bulk
+
+      // Field 1: interior grading formula
+      gmsh::model::mesh::field::add("MathEval", 1);
+      const std::string grad_expr =
+        std::to_string(h_bound) + " + (" +
+        std::to_string(h_bulk) + " - " + std::to_string(h_bound) + ") * " +
+        "(Max(0, Min(" + std::to_string(D) + " - Abs(x), " +
+        std::to_string(D) + " - Abs(y))) / " + std::to_string(D) + ")^(" +
+        std::to_string(exponent) + ")";
+      const std::string penalty =
+        " + 1000000*Max(0, Abs(x) - " + std::to_string(D) + ")" +
+        " + 1000000*Max(0, Abs(y) - " + std::to_string(D) + ")";
+      gmsh::model::mesh::field::setString(1, "F", grad_expr + penalty);
+
+      // Field 2: constant h_bulk everywhere
+      gmsh::model::mesh::field::add("MathEval", 2);
+      gmsh::model::mesh::field::setString(2, "F", std::to_string(h_bulk));
+
+      // Field 3: Min(Field[1], Field[2]) as background
+      gmsh::model::mesh::field::add("Min", 3);
+      gmsh::model::mesh::field::setNumbers(3, "FieldsList", {1, 2});
+      gmsh::model::mesh::field::setAsBackgroundMesh(3);
+
+      gmsh::option::setNumber("Mesh.Algorithm", 6);
+      gmsh::option::setNumber("Mesh.MeshSizeMin", h_bound * 0.1);
+      gmsh::option::setNumber("Mesh.MeshSizeMax", h_bulk * 3.0);
+      gmsh::option::setNumber("Mesh.MeshSizeExtendFromBoundary", 0);
+      gmsh::option::setNumber("Mesh.MeshSizeFromPoints", 0);
+      gmsh::option::setNumber("Mesh.MeshSizeFromCurvature", 0);
+      gmsh::option::setNumber("Mesh.Optimize", 1);
+      gmsh::option::setNumber("Mesh.OptimizeNetgen", 1);
+
+      gmsh::model::geo::synchronize();
+      gmsh::model::mesh::generate(2);
+      gmsh::write("graded_square.msh");
+      gmsh::finalize();
+    }
+
+    void
+    write_graded_rectangle_msh(const std::string &filename,
+                               const double       domain_size,
+                               const double       varsigma,
+                               const double       h_bound)
+    {
+      const double D        = domain_size;
+      const double R        = D + 1.0;
+      const double exponent = 1.0 - 1.0 / varsigma;
+      const double h_bulk =
+        std::pow(h_bound, 1.0 / varsigma) *
+        std::pow(2.0 * D, 1.0 - 1.0 / varsigma);
+
+      // Mesh size function: paper's power-law grading
+      auto h_x = [&](double x) -> double {
+        const double ax = std::abs(x);
+        if (ax >= D)
+          return h_bulk;
+        return h_bound +
+               (h_bulk - h_bound) * std::pow((D - ax) / D, exponent);
+      };
+
+      // Integrate 1/h on fine grid
+      const int    n_fine = 20000;
+      std::vector<double> x_fine(n_fine + 1), N_fine(n_fine + 1);
+      x_fine[0] = -R;
+      N_fine[0] = 0.0;
+      const double dx_fine = 2.0 * R / n_fine;
+      for (int i = 1; i <= n_fine; ++i)
+        {
+          x_fine[i] = -R + i * dx_fine;
+          const double x_mid = (x_fine[i - 1] + x_fine[i]) / 2.0;
+          N_fine[i] = N_fine[i - 1] + dx_fine / h_x(x_mid);
+        }
+      const double N_total = N_fine[n_fine];
+
+      const int n_nodes_1d = static_cast<int>(std::ceil(N_total)) + 1;
+
+      // Invert N(x) → x by interpolation
+      auto x_at_N = [&](double N_target) -> double {
+        auto it =
+          std::lower_bound(N_fine.begin(), N_fine.end(), N_target);
+        if (it == N_fine.begin())
+          return x_fine[0];
+        if (it == N_fine.end())
+          return x_fine[n_fine];
+        const int i = static_cast<int>(it - N_fine.begin());
+        const double t =
+          (N_target - N_fine[i - 1]) / (N_fine[i] - N_fine[i - 1]);
+        return x_fine[i - 1] + t * (x_fine[i] - x_fine[i - 1]);
+      };
+
+      std::vector<double> nodes_1d(n_nodes_1d);
+      for (int i = 0; i < n_nodes_1d; ++i)
+        nodes_1d[i] = x_at_N(i * N_total / (n_nodes_1d - 1));
+
+      // Write MSH2 file
+      std::ofstream msh(filename);
+      msh << std::scientific << std::setprecision(10);
+
+      msh << "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n";
+
+      // Nodes (tensor product)
+      const int n_total_nodes = n_nodes_1d * n_nodes_1d;
+      msh << "$Nodes\n" << n_total_nodes << "\n";
+      int node_id = 0;
+      for (int j = 0; j < n_nodes_1d; ++j)
+        for (int i = 0; i < n_nodes_1d; ++i)
+          {
+            ++node_id;
+            msh << node_id << " " << nodes_1d[i] << " " << nodes_1d[j]
+                << " 0.0\n";
+          }
+      msh << "$EndNodes\n";
+
+      // Elements (quads with material tags)
+      const int n_elem_x   = n_nodes_1d - 1;
+      const int n_elem_y   = n_nodes_1d - 1;
+      const int n_elements = n_elem_x * n_elem_y;
+      msh << "$Elements\n" << n_elements << "\n";
+
+      auto node_idx = [n_nodes_1d](int ix, int iy) {
+        return iy * n_nodes_1d + ix + 1;
+      };
+
+      int elem_id = 0;
+      for (int j = 0; j < n_elem_y; ++j)
+        for (int i = 0; i < n_elem_x; ++i)
+          {
+            ++elem_id;
+            const double cx =
+              (nodes_1d[i] + nodes_1d[i + 1]) / 2.0;
+            const double cy =
+              (nodes_1d[j] + nodes_1d[j + 1]) / 2.0;
+            const int mat_id =
+              (std::abs(cx) <= D && std::abs(cy) <= D) ? 0 : 1;
+            msh << elem_id << " 3 2 " << mat_id << " " << (mat_id + 1)
+                << " " << node_idx(i, j) << " "
+                << node_idx(i + 1, j) << " "
+                << node_idx(i + 1, j + 1) << " "
+                << node_idx(i, j + 1) << "\n";
+          }
+      msh << "$EndElements\n";
+    }
 
     template <int dim>
     void
@@ -645,6 +829,57 @@ namespace dealii
               GridOut       grid_out;
               grid_out.write_vtk(tria_serial, out);
             }
+        }
+      else if (prm->triangulation_parameters.domain_type == "graded_square")
+        {
+          GridIn<dim> grid_in;
+          grid_in.attach_triangulation(tria_serial);
+          std::ifstream input_file("graded_square.msh");
+          AssertThrow(input_file, ExcIO("graded_square.msh"));
+          grid_in.read_msh(input_file);
+
+          for (auto &cell : tria_serial.active_cell_iterators())
+            {
+              cell->set_manifold_id(numbers::flat_manifold_id);
+              for (auto &face : cell->face_iterators())
+                face->set_manifold_id(numbers::flat_manifold_id);
+
+              const Point<dim> &c = cell->center();
+              if (std::abs(c[0]) > domain_size || std::abs(c[1]) > domain_size)
+                cell->recursively_set_material_id(1);
+              else
+                cell->set_material_id(0);
+            }
+
+          tria_serial.refine_global(
+            prm->triangulation_parameters.n_global_refinements);
+        }
+      else if (prm->triangulation_parameters.domain_type == "graded_rectangle")
+        {
+          // Read quad mesh → convert to simplex → set material IDs
+          GridIn<dim> grid_in;
+          grid_in.attach_triangulation(tria_quad);
+          std::ifstream input_file("graded_rectangle.msh");
+          AssertThrow(input_file, ExcIO("graded_rectangle.msh"));
+          grid_in.read_msh(input_file);
+          convert_quad_to_simplex(tria_quad, tria_serial);
+
+          for (auto &cell : tria_serial.active_cell_iterators())
+            {
+              cell->set_manifold_id(numbers::flat_manifold_id);
+              for (auto &face : cell->face_iterators())
+                face->set_manifold_id(numbers::flat_manifold_id);
+
+              const Point<dim> &c = cell->center();
+              if (std::abs(c[0]) > domain_size ||
+                  std::abs(c[1]) > domain_size)
+                cell->recursively_set_material_id(1);
+              else
+                cell->set_material_id(0);
+            }
+
+          tria_serial.refine_global(
+            prm->triangulation_parameters.n_global_refinements);
         }
       else
         {
