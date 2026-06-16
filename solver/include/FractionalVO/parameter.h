@@ -284,7 +284,7 @@ public:
         prm.add_parameter("Solver type",
                           solver_type,
                           "",
-                          dealii::Patterns::Selection("cg|gmres"));
+                          dealii::Patterns::Selection("cg|gmres|minres"));
         prm.add_parameter("Precondition type",
                           precondition_type,
                           "",

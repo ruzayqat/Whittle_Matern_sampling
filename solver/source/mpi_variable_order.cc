@@ -23,6 +23,7 @@
 #include <deal.II/lac/dynamic_sparsity_pattern.h>
 #include <deal.II/lac/full_matrix.h>
 #include <deal.II/lac/solver_gmres.h>
+#include <deal.II/lac/solver_minres.h>
 #include <deal.II/lac/sparsity_tools.h>
 #include <deal.II/lac/trilinos_vector.h>
 #include <deal.II/lac/vector.h>
@@ -93,7 +94,15 @@ MPIVariableOrder<dim>::make_grid()
       Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
     GridTools::generate_gmsh_graded_square(
       prm->triangulation_parameters.domain_size,
-      prm->triangulation_parameters.mesh_grading_varsigma);
+      prm->triangulation_parameters.mesh_grading_varsigma,
+      prm->triangulation_parameters.n_global_refinements);
+
+  if (prm->triangulation_parameters.domain_type == "graded_disk" &&
+      Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
+    GridTools::generate_gmsh_graded_disk_in_square(
+      prm->triangulation_parameters.domain_size,
+      prm->triangulation_parameters.mesh_grading_varsigma,
+      prm->triangulation_parameters.n_global_refinements);
 
 
   if (prm->triangulation_parameters.domain_type == "graded_rectangle" && 
@@ -102,7 +111,7 @@ MPIVariableOrder<dim>::make_grid()
       "graded_rectangle.msh",
       prm->triangulation_parameters.domain_size,
       prm->triangulation_parameters.mesh_grading_varsigma,
-      0.05 /* h_bound */);
+      prm->triangulation_parameters.n_global_refinements);
 
   MPI_Barrier(mpi_communicator);
 
@@ -364,7 +373,7 @@ MPIVariableOrder<dim>::setup_system()
       "graded_rectangle.msh",
       prm->triangulation_parameters.domain_size,
       prm->triangulation_parameters.mesh_grading_varsigma,
-      0.05 /* h_bound */);
+      prm->triangulation_parameters.n_global_refinements);
 
   MPI_Barrier(mpi_communicator);
 
@@ -423,7 +432,7 @@ MPIVariableOrder<dim>::setup_system()
       "graded_rectangle.msh",
       prm->triangulation_parameters.domain_size,
       prm->triangulation_parameters.mesh_grading_varsigma,
-      0.05 /* h_bound */);
+      prm->triangulation_parameters.n_global_refinements);
 
   MPI_Barrier(mpi_communicator);
   timer.leave_subsection();
@@ -782,7 +791,7 @@ MPIVariableOrder<dim>::assemble_system()
       "graded_rectangle.msh",
       prm->triangulation_parameters.domain_size,
       prm->triangulation_parameters.mesh_grading_varsigma,
-      0.05 /* h_bound */);
+      prm->triangulation_parameters.n_global_refinements);
 
   // MPI_Barrier(mpi_communicator);
   timer.leave_subsection();
@@ -870,7 +879,7 @@ MPIVariableOrder<dim>::assemble_system()
       "graded_rectangle.msh",
       prm->triangulation_parameters.domain_size,
       prm->triangulation_parameters.mesh_grading_varsigma,
-      0.05 /* h_bound */);
+      prm->triangulation_parameters.n_global_refinements);
 
   MPI_Barrier(mpi_communicator);
   run_time += MPI_Wtime();
@@ -904,7 +913,7 @@ MPIVariableOrder<dim>::assemble_system()
       "graded_rectangle.msh",
       prm->triangulation_parameters.domain_size,
       prm->triangulation_parameters.mesh_grading_varsigma,
-      0.05 /* h_bound */);
+      prm->triangulation_parameters.n_global_refinements);
 
   MPI_Barrier(mpi_communicator);
 
@@ -945,7 +954,7 @@ MPIVariableOrder<dim>::mpi_compute_density_values()
       "graded_rectangle.msh",
       prm->triangulation_parameters.domain_size,
       prm->triangulation_parameters.mesh_grading_varsigma,
-      0.05 /* h_bound */);
+      prm->triangulation_parameters.n_global_refinements);
 
   MPI_Barrier(mpi_communicator);
 
@@ -1101,7 +1110,7 @@ MPIVariableOrder<dim>::mpi_compute_density_values()
       "graded_rectangle.msh",
       prm->triangulation_parameters.domain_size,
       prm->triangulation_parameters.mesh_grading_varsigma,
-      0.05 /* h_bound */);
+      prm->triangulation_parameters.n_global_refinements);
 
   MPI_Barrier(mpi_communicator);
   run_time += MPI_Wtime();
@@ -1385,7 +1394,7 @@ MPIVariableOrder<dim>::output_results(const std::string &filename,
       "graded_rectangle.msh",
       prm->triangulation_parameters.domain_size,
       prm->triangulation_parameters.mesh_grading_varsigma,
-      0.05 /* h_bound */);
+      prm->triangulation_parameters.n_global_refinements);
 
   // MPI_Barrier(mpi_communicator);
 
@@ -1499,7 +1508,9 @@ MPIVariableOrder<dim>::solve()
   SolverControl     solver_control(prm->solver_parameters.maxiter,
                                prm->solver_parameters.abstol);
   const std::string solver_name =
-    (prm->solver_parameters.solver_type == "gmres" ? "GMRES" : "CG");
+    (prm->solver_parameters.solver_type == "gmres" ?
+       "GMRES" :
+       (prm->solver_parameters.solver_type == "minres" ? "MINRES" : "CG"));
 
   pcout << "   solve with " << solver_name
         << " preconditioner=" << prm->solver_parameters.precondition_type
@@ -1616,8 +1627,64 @@ MPIVariableOrder<dim>::solve()
           solver.solve(*this, solution, rhs, jacobi);
         }
     }
+  else if (prm->solver_parameters.solver_type == "minres")
+    {
+      SolverMinRes<TrilinosWrappers::MPI::Vector> solver(solver_control);
+
+      if (prm->solver_parameters.print_iterations)
+        solver.connect([&](const unsigned int iteration,
+                           const double       check_value,
+                           const TrilinosWrappers::MPI::Vector &) {
+          pcout << "MINRES iterate " << iteration << ": " << check_value
+                << std::endl;
+          return SolverControl::success;
+        });
+
+      if (prm->solver_parameters.precondition_type == "identity" ||
+          prm->solver_parameters.precondition_type == "all")
+        {
+          solution = 0;
+          solver.solve(*this, solution, rhs, PreconditionIdentity());
+        }
+      if (prm->solver_parameters.precondition_type == "sparse" ||
+          prm->solver_parameters.precondition_type == "all")
+        {
+          solution = 0;
+
+          TrilinosWrappers::SparseMatrix nf_plus_ff;
+          nf_plus_ff.copy_from(near_field_matrix);
+          nf_plus_ff.add(1.0, far_field_matrix);
+
+          PreconditionIdentity precon;
+          InverseMatrix        nf_plus_ff_inverse(nf_plus_ff, precon);
+
+          solver.solve(*this, solution, rhs, nf_plus_ff_inverse);
+        }
+      if (prm->solver_parameters.precondition_type == "constant" ||
+          prm->solver_parameters.precondition_type == "all")
+        {
+          solution = 0;
+
+          InverseSpectralFractionalLaplacian<dim> preconditioner(
+            prm, prm->constant_order_parameters.order);
+          preconditioner.initialize(*this);
+          solver.solve(*this, solution, rhs, preconditioner);
+        }
+      if (prm->solver_parameters.precondition_type == "jacobi" ||
+          prm->solver_parameters.precondition_type == "all")
+        {
+          solution = 0;
+
+          VOJacobi<MPIVariableOrder<dim>>                          jacobi;
+          typename VOJacobi<MPIVariableOrder<dim>>::AdditionalData data(
+            prm->multigrid_parameters.smoother_parameter);
+          jacobi.initialize(*this, data);
+          solver.solve(*this, solution, rhs, jacobi);
+        }
+    }
   else
-    AssertThrow(false, ExcMessage("Unsupported solver type. Use cg or gmres."));
+    AssertThrow(false,
+                ExcMessage("Unsupported solver type. Use cg, gmres or minres."));
 
   pcout << "   " << solver_name << " finished at step "
         << solver_control.last_step() << " with residual "

@@ -12,10 +12,12 @@ TEST(GmshGradedRectangle, GenerateAndOutput)
 {
   const double D        = 1.0;
   const double varsigma = 2.18;
-  const double h_bound  = 0.05;
+  const unsigned int n_refinements = 2;
   const double exponent = 1.0 - 1.0 / varsigma;
-  const double h_bulk   = std::pow(h_bound, 1.0 / varsigma) *
-                          std::pow(2.0 * D, 1.0 - 1.0 / varsigma);
+  const double h_base   = 2.0 * (D + 1.0) / 8.0;
+  const double h_bulk   = h_base / std::pow(2.0, static_cast<double>(n_refinements));
+  const double h_bound  = std::pow(h_bulk, varsigma) *
+                          std::pow(2.0 * D, 1.0 - varsigma);
 
   std::cout << "\n=== Structured Graded Rectangle Mesh ===\n";
   std::cout << "Domain: [-2, 2]^2, interior: [-1, 1]^2\n";
@@ -24,7 +26,7 @@ TEST(GmshGradedRectangle, GenerateAndOutput)
 
   // Delegate mesh generation to shared utility
   dealii::GridTools::write_graded_rectangle_msh(
-    "graded_rectangle.msh", D, varsigma, h_bound);
+    "graded_rectangle.msh", D, varsigma, n_refinements);
 
   // --- Collect mesh statistics from the written file ---
   std::ifstream msh("graded_rectangle.msh");

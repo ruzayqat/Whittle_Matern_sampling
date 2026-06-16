@@ -312,14 +312,31 @@ namespace dealii
     /*
     serial_grid_generator(Triangulation<dim> &tria_serial,
 
-    /* Generate graded_square.msh using Gmsh. Called before make_grid(), rank 0 only. */
+    /* Generate graded_square.msh using Gmsh. Called before make_grid(), rank 0 only.
+     *
+     * The mesh realizes the paper's varsigma-graded family
+     * (main_paper2_BJ_style.tex, eq:beta_graded):
+     *     h_T  ~  h * (dist(T, dD) / diam(D))^(1 - 1/varsigma),
+     * so that bulk elements have size h and elements touching the interior
+     * boundary dD have size h^varsigma.  The bulk size h for the requested
+     * refinement level is h = h_base / 2^n_refinements, with h_base = 2R/8.
+     *
+     * Crucially the grading is generated DIRECTLY at the target resolution for
+     * the level (NO subsequent global refinement): global bisection would
+     * freeze the boundary/bulk ratio and never sharpen the grading as h -> 0,
+     * which is why each level is meshed independently here. */
     void
-    generate_gmsh_graded_square(const double domain_size,
-                                const double varsigma)
+    generate_gmsh_graded_square(const double       domain_size,
+                                const double       varsigma,
+                                const unsigned int n_refinements)
     {
-      const double D        = domain_size;
-      const double R        = D + 1.0;
-      const double h_bulk   = 2.0 * R / 8.0;
+      const double D      = domain_size;
+      const double R      = D + 1.0;
+      const double h_base = 2.0 * R / 8.0;
+      // Per-level bulk size: halves with each refinement level so that a
+      // self-convergence rate can be read off consecutive levels.
+      const double h_bulk = h_base / std::pow(2.0, static_cast<double>(n_refinements));
+      // Boundary element size from the paper's grading law: h_bound ~ h^varsigma.
       const double h_bound  = std::pow(h_bulk, varsigma) *
                               std::pow(2.0 * D, 1.0 - varsigma);
       const double exponent = 1.0 - 1.0 / varsigma;
@@ -371,8 +388,8 @@ namespace dealii
       gmsh::model::mesh::field::setAsBackgroundMesh(3);
 
       gmsh::option::setNumber("Mesh.Algorithm", 6);
-      gmsh::option::setNumber("Mesh.MeshSizeMin", h_bound * 0.1);
-      gmsh::option::setNumber("Mesh.MeshSizeMax", h_bulk * 3.0);
+      gmsh::option::setNumber("Mesh.MeshSizeMin", h_bound);
+      gmsh::option::setNumber("Mesh.MeshSizeMax", h_bulk);
       gmsh::option::setNumber("Mesh.MeshSizeExtendFromBoundary", 0);
       gmsh::option::setNumber("Mesh.MeshSizeFromPoints", 0);
       gmsh::option::setNumber("Mesh.MeshSizeFromCurvature", 0);
@@ -385,18 +402,123 @@ namespace dealii
       gmsh::finalize();
     }
 
+    /* Generate graded_disk.msh using Gmsh. Called before make_grid(), rank 0 only.
+     *
+     * Geometry: an outer square [-R,R]^2 (R = domain_size + 1) that contains a
+     * disk of radius R2 = domain_size as the interior computational domain cD.
+     * The disk is NOT an explicit gmsh curve; cells are classified into cD
+     * (material 0) vs. the surrounding truncation buffer (material 1) by their
+     * centre radius in serial_grid_generator, exactly as the square test
+     * classifies by |x|,|y|.
+     *
+     * The boundary singularity of A^{-1} lives on the OUTER circle r = R2, so
+     * the mesh is varsigma-graded toward r = R2 following the paper's law
+     * (main_paper2.tex, eq:beta_graded):
+     *     h_T ~ h * (dist(T, dD) / diam(D))^(1 - 1/varsigma),
+     * with bulk size h = h_base / 2^n_refinements (h_base = 2R/8) and boundary
+     * size h_bound ~ h^varsigma.  dist to dD here is |R2 - r| measured from the
+     * disk interior.  Generated directly at the target resolution (no global
+     * refinement), as for the graded square. */
+    void
+    generate_gmsh_graded_disk_in_square(const double       domain_size,
+                                        const double       varsigma,
+                                        const unsigned int n_refinements)
+    {
+      const double R2     = domain_size; // outer disk radius = diam(D)/2
+      const double R      = R2 + 1.0;    // square half-width (truncation buffer)
+      const double h_base = 2.0 * R / 8.0;
+      const double h_bulk =
+        h_base / std::pow(2.0, static_cast<double>(n_refinements));
+      // Boundary element size from the paper's grading law: h_bound ~ h^varsigma.
+      const double h_bound = std::pow(h_bulk, varsigma) *
+                             std::pow(2.0 * R2, 1.0 - varsigma);
+      const double exponent = 1.0 - 1.0 / varsigma;
+
+      gmsh::initialize();
+      gmsh::model::add("graded_disk");
+
+      gmsh::model::geo::addPoint(-R, -R, 0, h_bulk, 1);
+      gmsh::model::geo::addPoint( R, -R, 0, h_bulk, 2);
+      gmsh::model::geo::addPoint( R,  R, 0, h_bulk, 3);
+      gmsh::model::geo::addPoint(-R,  R, 0, h_bulk, 4);
+
+      gmsh::model::geo::addLine(1, 2, 1);
+      gmsh::model::geo::addLine(2, 3, 2);
+      gmsh::model::geo::addLine(3, 4, 3);
+      gmsh::model::geo::addLine(4, 1, 4);
+
+      gmsh::model::geo::addCurveLoop({1, 2, 3, 4}, 1);
+      gmsh::model::geo::addPlaneSurface({1}, 1);
+      gmsh::model::geo::synchronize();
+
+      // Two-field Min approach (mirrors generate_gmsh_graded_square):
+      //   Field 1: grading toward the circle r = R2 on the disk interior,
+      //            plus a huge penalty outside the disk (r > R2).
+      //   Field 2: constant h_bulk everywhere.
+      //   Field 3 = Min(Field 1, Field 2):
+      //     interior (r <= R2): Min(graded, h_bulk) = graded
+      //     exterior (r >  R2): Min(~1e6,  h_bulk) = h_bulk
+      const std::string rr = "Sqrt(x*x + y*y)";
+
+      // distance to dD from inside the disk, normalised by R2, capped to [0,1]
+      const std::string dist_norm =
+        "(Max(0, " + std::to_string(R2) + " - " + rr + ") / " +
+        std::to_string(R2) + ")";
+
+      gmsh::model::mesh::field::add("MathEval", 1);
+      const std::string grad_expr =
+        std::to_string(h_bound) + " + (" +
+        std::to_string(h_bulk) + " - " + std::to_string(h_bound) + ") * " +
+        dist_norm + "^(" + std::to_string(exponent) + ")";
+      const std::string penalty =
+        " + 1000000*Max(0, " + rr + " - " + std::to_string(R2) + ")";
+      gmsh::model::mesh::field::setString(1, "F", grad_expr + penalty);
+
+      gmsh::model::mesh::field::add("MathEval", 2);
+      gmsh::model::mesh::field::setString(2, "F", std::to_string(h_bulk));
+
+      gmsh::model::mesh::field::add("Min", 3);
+      gmsh::model::mesh::field::setNumbers(3, "FieldsList", {1, 2});
+      gmsh::model::mesh::field::setAsBackgroundMesh(3);
+
+      gmsh::option::setNumber("Mesh.Algorithm", 6);
+      gmsh::option::setNumber("Mesh.MeshSizeMin", h_bound);
+      gmsh::option::setNumber("Mesh.MeshSizeMax", h_bulk);
+      gmsh::option::setNumber("Mesh.MeshSizeExtendFromBoundary", 0);
+      gmsh::option::setNumber("Mesh.MeshSizeFromPoints", 0);
+      gmsh::option::setNumber("Mesh.MeshSizeFromCurvature", 0);
+      gmsh::option::setNumber("Mesh.Optimize", 1);
+      gmsh::option::setNumber("Mesh.OptimizeNetgen", 1);
+
+      gmsh::model::geo::synchronize();
+      gmsh::model::mesh::generate(2);
+      gmsh::write("graded_disk.msh");
+      gmsh::finalize();
+    }
+
     void
     write_graded_rectangle_msh(const std::string &filename,
                                const double       domain_size,
                                const double       varsigma,
-                               const double       h_bound)
+                               const unsigned int n_refinements)
     {
       const double D        = domain_size;
       const double R        = D + 1.0;
       const double exponent = 1.0 - 1.0 / varsigma;
+      // Per-level bulk size: halves with each refinement level (mirrors
+      // generate_gmsh_graded_square) so a self-convergence rate can be read
+      // off consecutive levels. The structured tensor-product node placement
+      // below realizes the grading exactly, with no Delaunay degeneracy, so
+      // even strong varsigma stays well-formed. Generated directly at the
+      // target resolution; the graded_rectangle branch of
+      // serial_grid_generator does NOT apply global refinement (that would
+      // freeze the boundary/bulk ratio and break the varsigma-graded family).
+      const double h_base = 2.0 * R / 8.0;
       const double h_bulk =
-        std::pow(h_bound, 1.0 / varsigma) *
-        std::pow(2.0 * D, 1.0 - 1.0 / varsigma);
+        h_base / std::pow(2.0, static_cast<double>(n_refinements));
+      // Boundary element size from the paper's grading law: h_bound ~ h^varsigma.
+      const double h_bound =
+        std::pow(h_bulk, varsigma) * std::pow(2.0 * D, 1.0 - varsigma);
 
       // Mesh size function: paper's power-law grading
       auto h_x = [&](double x) -> double {
@@ -851,8 +973,37 @@ namespace dealii
                 cell->set_material_id(0);
             }
 
-          tria_serial.refine_global(
-            prm->triangulation_parameters.n_global_refinements);
+          // NOTE: no refine_global() here. The graded mesh is generated
+          // directly at the target resolution for this level
+          // (h_bulk = h_base / 2^n_refinements) by
+          // generate_gmsh_graded_square(); global refinement would freeze
+          // the boundary/bulk ratio and break the varsigma-graded family.
+        }
+      else if (prm->triangulation_parameters.domain_type == "graded_disk")
+        {
+          GridIn<dim> grid_in;
+          grid_in.attach_triangulation(tria_serial);
+          std::ifstream input_file("graded_disk.msh");
+          AssertThrow(input_file, ExcIO("graded_disk.msh"));
+          grid_in.read_msh(input_file);
+
+          // Interior cD = disk of radius R2 = domain_size (material 0);
+          // surrounding truncation buffer (square corners) is material 1.
+          const double R2 = domain_size;
+          for (auto &cell : tria_serial.active_cell_iterators())
+            {
+              cell->set_manifold_id(numbers::flat_manifold_id);
+              for (auto &face : cell->face_iterators())
+                face->set_manifold_id(numbers::flat_manifold_id);
+
+              if (cell->center().norm() > R2)
+                cell->recursively_set_material_id(1);
+              else
+                cell->set_material_id(0);
+            }
+
+          // No refine_global(): the graded mesh is generated directly at the
+          // target resolution by generate_gmsh_graded_disk_in_square().
         }
       else if (prm->triangulation_parameters.domain_type == "graded_rectangle")
         {
@@ -878,8 +1029,10 @@ namespace dealii
                 cell->set_material_id(0);
             }
 
-          tria_serial.refine_global(
-            prm->triangulation_parameters.n_global_refinements);
+          // No refine_global(): the structured graded mesh is generated
+          // directly at the target resolution for this level by
+          // write_graded_rectangle_msh(); global refinement would freeze the
+          // boundary/bulk ratio and break the varsigma-graded family.
         }
       else
         {
