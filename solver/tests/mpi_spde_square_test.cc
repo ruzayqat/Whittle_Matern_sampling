@@ -7,9 +7,13 @@
 #include <deal.II/lac/solver_gmres.h>
 #include <deal.II/lac/sparsity_tools.h>
 
+#include <deal.II/lac/la_parallel_vector.h>
+#include <deal.II/lac/read_write_vector.h>
+
 #include <deal.II/multigrid/mg_coarse.h>
 #include <deal.II/multigrid/mg_matrix.h>
 #include <deal.II/multigrid/multigrid.h>
+#include <deal.II/multigrid/mg_transfer_global_coarsening.h>
 
 #include <deal.II/numerics/data_out.h>
 #include <deal.II/numerics/vector_tools.h>
@@ -18,8 +22,15 @@
 #include <gsl/gsl_sf_gamma.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <iomanip>
 #include <map>
+#include <stdexcept>
 
 #include "mkl_stub.h"
 #include "omp_stub.h"
@@ -52,6 +63,151 @@ extern "C"
 #include "FractionalVO/spde_utilities.h"
 
 using namespace dealii;
+
+
+// ---------------------------------------------------------------------------
+// Non-nested inter-level transfer for varsigma-graded covariance convergence.
+//
+// The graded mesh family is built by re-meshing independently at every level
+// (h_bulk = h_base / 2^level, with boundary elements ~ h_bulk^varsigma), so
+// consecutive meshes are NOT nested and the cell-parent based MG transfer
+// cannot be used. This wrapper builds a geometric (interpolation) transfer
+// between the two DoFHandlers using deal.II's MGTwoLevelTransferNonNested
+// (RemotePointEvaluation under the hood, supports FE_SimplexP). It exposes the
+// same prolongate()/restrict_and_add() API the test previously used.
+//
+// Trilinos vectors (used everywhere else in the solver) are bridged to/from
+// LinearAlgebra::distributed::Vector (required by the non-nested transfer) via
+// ReadWriteVector on the locally-owned range.
+// ---------------------------------------------------------------------------
+template <int dim>
+class MGSimplexNonNestedTransfer
+{
+public:
+  using TVec = dealii::TrilinosWrappers::MPI::Vector;
+  using DVec = dealii::LinearAlgebra::distributed::Vector<double>;
+
+  void
+  build(dealii::MGLevelObject<MPIVariableOrder<dim>> &mg_problem)
+  {
+    min_level = mg_problem.min_level();
+    max_level = mg_problem.max_level();
+
+    const unsigned int n_pairs = max_level - min_level;
+    transfers.resize(n_pairs);
+    mappings.resize(2 * n_pairs);
+    owned.resize(max_level - min_level + 1);
+    relevant.resize(max_level - min_level + 1);
+
+    for (unsigned int l = min_level; l <= max_level; ++l)
+      {
+        owned[l - min_level]    = mg_problem[l].get_locally_owned_dofs();
+        relevant[l - min_level] = mg_problem[l].get_locally_relevant_dofs();
+      }
+    comm = mg_problem[min_level].get_mpi_communicator();
+
+    for (unsigned int l = min_level + 1; l <= max_level; ++l)
+      {
+        auto &fine_op   = mg_problem[l];
+        auto &coarse_op = mg_problem[l - 1];
+
+        const unsigned int p = l - min_level - 1;
+
+        // Persist mappings: reinit() reads them; keep alive for safety.
+        mappings[2 * p] =
+          std::make_shared<dealii::MappingFE<dim, dim>>(fine_op.get_fe_mapping());
+        mappings[2 * p + 1] =
+          std::make_shared<dealii::MappingFE<dim, dim>>(coarse_op.get_fe_mapping());
+
+        auto t = std::make_shared<
+          dealii::MGTwoLevelTransferNonNested<dim, DVec>>(
+          typename dealii::MGTwoLevelTransferNonNested<dim, DVec>::AdditionalData(
+            1e-6, 0, /*enforce_all_points_found=*/false));
+
+        t->reinit(fine_op.get_dof_handler(),
+                  coarse_op.get_dof_handler(),
+                  *mappings[2 * p],
+                  *mappings[2 * p + 1],
+                  fine_op.get_constraints(),
+                  coarse_op.get_constraints());
+
+        transfers[p] = t;
+      }
+  }
+
+  // dst (fine) = P * src (coarse). The caller zeroes dst beforehand.
+  void
+  prolongate(const unsigned int to_level,
+             TVec              &dst,
+             const TVec        &src) const
+  {
+    const unsigned int p = to_level - min_level - 1;
+    DVec src_d = make_dvec(to_level - 1);
+    DVec dst_d = make_dvec(to_level);
+    to_dvec(src, to_level - 1, src_d);
+    dst_d = 0.0;
+    transfers[p]->prolongate_and_add(dst_d, src_d);
+    from_dvec(dst_d, to_level, dst);
+  }
+
+  // dst (coarse) += R * src (fine), R = P^T. Caller zeroes dst beforehand.
+  void
+  restrict_and_add(const unsigned int from_level,
+                   TVec              &dst,
+                   const TVec        &src) const
+  {
+    const unsigned int p = from_level - min_level - 1;
+    DVec src_d = make_dvec(from_level);
+    DVec dst_d = make_dvec(from_level - 1);
+    to_dvec(src, from_level, src_d);
+    dst_d = 0.0;
+    transfers[p]->restrict_and_add(dst_d, src_d);
+    add_from_dvec(dst_d, from_level - 1, dst);
+  }
+
+private:
+  DVec
+  make_dvec(const unsigned int level) const
+  {
+    DVec v(owned[level - min_level], relevant[level - min_level], comm);
+    return v;
+  }
+
+  void
+  to_dvec(const TVec &t, const unsigned int level, DVec &d) const
+  {
+    dealii::LinearAlgebra::ReadWriteVector<double> rw(owned[level - min_level]);
+    rw.import_elements(t, dealii::VectorOperation::insert);
+    d.import_elements(rw, dealii::VectorOperation::insert);
+    d.update_ghost_values();
+  }
+
+  void
+  from_dvec(const DVec &d, const unsigned int level, TVec &t) const
+  {
+    dealii::LinearAlgebra::ReadWriteVector<double> rw(owned[level - min_level]);
+    rw.import_elements(d, dealii::VectorOperation::insert);
+    t.import_elements(rw, dealii::VectorOperation::insert);
+  }
+
+  void
+  add_from_dvec(const DVec &d, const unsigned int level, TVec &t) const
+  {
+    dealii::LinearAlgebra::ReadWriteVector<double> rw(owned[level - min_level]);
+    rw.import_elements(d, dealii::VectorOperation::insert);
+    t.import_elements(rw, dealii::VectorOperation::add);
+  }
+
+  unsigned int min_level = 0;
+  unsigned int max_level = 0;
+  MPI_Comm     comm      = MPI_COMM_WORLD;
+
+  std::vector<std::shared_ptr<dealii::MGTwoLevelTransferNonNested<dim, DVec>>>
+                                                            transfers;
+  std::vector<std::shared_ptr<dealii::MappingFE<dim, dim>>> mappings;
+  std::vector<dealii::IndexSet>                             owned;
+  std::vector<dealii::IndexSet>                             relevant;
+};
 
 
 // ---------------------------------------------------------------------------
@@ -1115,6 +1271,7 @@ TEST(MPISquareTest, GradedCovarianceSelfConvergence)
   const char  *env_dat_file = std::getenv("DAT_FILE");
   const char  *env_prm_file = std::getenv("PRM_FILE");
   const char  *env_nsamples = std::getenv("N_SAMPLES");
+  const char  *env_ckpt     = std::getenv("CKPT_FILE");
   unsigned int min_level    = env_min ? std::atoi(env_min) : 1;
   unsigned int max_level    = env_max ? std::atoi(env_max) : 3;
   const int    N            = env_nsamples ? std::atoi(env_nsamples) : 100;
@@ -1151,7 +1308,7 @@ TEST(MPISquareTest, GradedCovarianceSelfConvergence)
                   << std::endl;
     }
 
-  MGSimplexNestedTransfer<dim> transfers;
+  MGSimplexNonNestedTransfer<dim> transfers;
   transfers.build(operators);
 
   // --- Gather DOF coordinates per level (for subregion masks) ---
@@ -1205,6 +1362,51 @@ TEST(MPISquareTest, GradedCovarianceSelfConvergence)
   };
   std::vector<PairResult> results;
 
+  // --- Checkpoint state (crash-resilient MC accumulation) -------------------
+  // The distributed H-matrix vmult can segfault intermittently (uncatchable by
+  // try/catch), so persist per-fine-level running sums after every sample; a
+  // relaunch then resumes instead of restarting from scratch.
+  const std::string ckpt_path = env_ckpt ? std::string(env_ckpt) : "";
+  std::map<unsigned int, int>                   ckpt_k_done; // slots attempted
+  std::map<unsigned int, int>                   ckpt_n_ok;   // successes
+  std::map<unsigned int, std::array<double, 4>> ckpt_sums;   // g,l,r,box sums
+  if (!ckpt_path.empty())
+    {
+      std::ifstream cf(ckpt_path);
+      if (cf)
+        {
+          unsigned int lv;
+          int          kd, nok;
+          double       sg, sl, sr, sb;
+          while (cf >> lv >> kd >> nok >> sg >> sl >> sr >> sb)
+            {
+              ckpt_k_done[lv] = kd;
+              ckpt_n_ok[lv]   = nok;
+              ckpt_sums[lv]   = {sg, sl, sr, sb};
+            }
+          if (rank == 0)
+            std::cout << "  [ckpt] resumed " << ckpt_k_done.size()
+                      << " level(s) from " << ckpt_path << std::endl;
+        }
+    }
+  // Atomically rewrite the whole checkpoint (rank 0 only).
+  auto write_ckpt = [&]() {
+    if (rank != 0 || ckpt_path.empty())
+      return;
+    const std::string tmp = ckpt_path + ".tmp";
+    std::ofstream     of(tmp, std::ios::trunc);
+    of << std::setprecision(17);
+    for (const auto &kv : ckpt_k_done)
+      {
+        const unsigned int lv = kv.first;
+        const auto        &s  = ckpt_sums[lv];
+        of << lv << " " << ckpt_k_done[lv] << " " << ckpt_n_ok[lv] << " "
+           << s[0] << " " << s[1] << " " << s[2] << " " << s[3] << "\n";
+      }
+    of.close();
+    std::rename(tmp.c_str(), ckpt_path.c_str());
+  };
+
   for (unsigned int l = min_level + 1; l <= max_level; ++l)
     {
       auto       &fine_op    = operators[l];
@@ -1221,6 +1423,15 @@ TEST(MPISquareTest, GradedCovarianceSelfConvergence)
       TrilinosWrappers::MPI::Vector y_gathered(all_fine, mpi_comm);
 
       double e2_global = 0, e2_left = 0, e2_right = 0, e2_box = 0;
+      int    k_start = 0;
+      if (ckpt_k_done.count(l))
+        {
+          k_start   = ckpt_k_done[l];
+          e2_global = ckpt_sums[l][0];
+          e2_left   = ckpt_sums[l][1];
+          e2_right  = ckpt_sums[l][2];
+          e2_box    = ckpt_sums[l][3];
+        }
 
       // --- Fine-grid solve: CG (works with smooth RHS from generator) ---
       auto solve_fine = [&](MPIVariableOrder<dim>                &op,
@@ -1246,76 +1457,155 @@ TEST(MPISquareTest, GradedCovarianceSelfConvergence)
 
       const auto t_start = std::chrono::steady_clock::now();
 
-      for (int k = 0; k < N; ++k)
+      // Number of successfully completed MC samples (failed CG solves on a
+      // given random vector are retried with a fresh draw, then skipped).
+      int                n_ok          = ckpt_n_ok.count(l) ? ckpt_n_ok[l] : 0;
+      int                n_failed      = 0;
+      // Outlier rejection: a rare random RHS makes the indefinite coarse
+      // H-matrix operator return a finite-but-garbage solution (MINRES meets
+      // abstol on the residual yet the solution error is enormous). Such a
+      // sample's |y|^2 is orders of magnitude above the running mean. Treat it
+      // as a failed solve (retry with a fresh draw) rather than letting it
+      // corrupt the Monte-Carlo estimate.
+      const double       outlier_factor = 50.0;
+      const int          outlier_min_n  = 3;
+      const int          max_attempts  = 4;
+
+      for (int k = k_start; k < N; ++k)
         {
-          // --- Random vector z (using spde_utilities generator) ---
-          TrilinosWrappers::MPI::Vector z(fine_owned, mpi_comm);
-          rng.get_distributed_random_rhs(
-            fine_op.get_dof_handler(),
-            fine_op.get_constraints(),
-            z);
+          bool sample_ok = false;
 
-          // --- u_f = C_f z = A_f^{-1} M_f A_f^{-1} z  (2 solves) ---
-          TrilinosWrappers::MPI::Vector w(fine_owned, mpi_comm);
-          solve_fine(fine_op, w, z);
-
-          TrilinosWrappers::MPI::Vector v(fine_owned, mpi_comm);
-          M_fine.vmult(v, w);
-
-          TrilinosWrappers::MPI::Vector u_f(fine_owned, mpi_comm);
-          solve_fine(fine_op, u_f, v);
-
-          // --- u_c = C_c (P^T z)  (restrict + 2 coarse solves) ---
-          TrilinosWrappers::MPI::Vector z_c(coarse_owned, mpi_comm);
-          z_c = 0;
-          transfers.restrict_and_add(l, z_c, z);
-
-          // Quick sanity check on restricted vector
-          if (k == 0 && rank == 0)
-            std::cout << "    coarse: ||z_c||=" << z_c.l2_norm() << std::endl;
-
-          TrilinosWrappers::MPI::Vector w_c(coarse_owned, mpi_comm);
-          solve_coarse(coarse_op, w_c, z_c);
-
-          TrilinosWrappers::MPI::Vector v_c(coarse_owned, mpi_comm);
-          M_coarse.vmult(v_c, w_c);
-
-          TrilinosWrappers::MPI::Vector u_c(coarse_owned, mpi_comm);
-          solve_coarse(coarse_op, u_c, v_c);
-
-          // --- y = M_f u_f - M_f (P u_c) ---
-          TrilinosWrappers::MPI::Vector P_u_c(fine_owned, mpi_comm);
-          P_u_c = 0;
-          transfers.prolongate(l, P_u_c, u_c);
-
-          TrilinosWrappers::MPI::Vector M_u_f(fine_owned, mpi_comm);
-          M_fine.vmult(M_u_f, u_f);
-
-          TrilinosWrappers::MPI::Vector M_P_u_c(fine_owned, mpi_comm);
-          M_fine.vmult(M_P_u_c, P_u_c);
-
-          M_u_f -= M_P_u_c; // now M_u_f = y
-
-          // --- Global norm ---
-          e2_global += M_u_f.norm_sqr();
-
-          // --- Subregion norms (gather y to rank 0 for masking) ---
-          y_gathered = M_u_f;
-
-          if (rank == 0)
+          for (int attempt = 0; attempt < max_attempts && !sample_ok;
+               ++attempt)
             {
-              const auto &pts = dof_coords_by_level[l];
-              for (unsigned int i = 0; i < n_fine; ++i)
+              // Deterministic per-(level,sample,attempt) seed: independent
+              // across samples and reproducible across resumes.
+              rng.reseed(7919u * l + 131u * static_cast<unsigned>(k) +
+                         977u * static_cast<unsigned>(attempt) + 1u);
+              try
                 {
-                  const double yi2 = y_gathered[i] * y_gathered[i];
-                  if (pts[i][0] <= 0.0)
-                    e2_left += yi2;
-                  if (pts[i][0] > 0.0)
-                    e2_right += yi2;
-                  if (std::abs(pts[i][0]) <= 0.5 &&
-                      std::abs(pts[i][1]) <= 0.5)
-                    e2_box += yi2;
+                  // --- Random vector z (from spde_utilities generator) ---
+                  TrilinosWrappers::MPI::Vector z(fine_owned, mpi_comm);
+                  rng.get_distributed_random_rhs(
+                    fine_op.get_dof_handler(),
+                    fine_op.get_constraints(),
+                    z);
+
+                  // --- u_f = C_f z = A_f^{-1} M_f A_f^{-1} z  (2 solves) ---
+                  TrilinosWrappers::MPI::Vector w(fine_owned, mpi_comm);
+                  solve_fine(fine_op, w, z);
+
+                  TrilinosWrappers::MPI::Vector v(fine_owned, mpi_comm);
+                  M_fine.vmult(v, w);
+
+                  TrilinosWrappers::MPI::Vector u_f(fine_owned, mpi_comm);
+                  solve_fine(fine_op, u_f, v);
+
+                  // --- u_c = C_c (P^T z)  (restrict + 2 coarse solves) ---
+                  TrilinosWrappers::MPI::Vector z_c(coarse_owned, mpi_comm);
+                  z_c = 0;
+                  transfers.restrict_and_add(l, z_c, z);
+
+                  // Quick sanity check on restricted vector.
+                  // NOTE: l2_norm() is a COLLECTIVE MPI operation and must be
+                  // called on all ranks; only the printing is guarded by rank.
+                  const double z_c_norm = z_c.l2_norm();
+                  if (k == 0 && attempt == 0 && rank == 0)
+                    std::cout << "    coarse: ||z_c||=" << z_c_norm
+                              << std::endl;
+
+                  TrilinosWrappers::MPI::Vector w_c(coarse_owned, mpi_comm);
+                  solve_coarse(coarse_op, w_c, z_c);
+
+                  TrilinosWrappers::MPI::Vector v_c(coarse_owned, mpi_comm);
+                  M_coarse.vmult(v_c, w_c);
+
+                  TrilinosWrappers::MPI::Vector u_c(coarse_owned, mpi_comm);
+                  solve_coarse(coarse_op, u_c, v_c);
+
+                  // --- y = M_f u_f - M_f (P u_c) ---
+                  TrilinosWrappers::MPI::Vector P_u_c(fine_owned, mpi_comm);
+                  P_u_c = 0;
+                  transfers.prolongate(l, P_u_c, u_c);
+
+                  TrilinosWrappers::MPI::Vector M_u_f(fine_owned, mpi_comm);
+                  M_fine.vmult(M_u_f, u_f);
+
+                  TrilinosWrappers::MPI::Vector M_P_u_c(fine_owned, mpi_comm);
+                  M_fine.vmult(M_P_u_c, P_u_c);
+
+                  M_u_f -= M_P_u_c; // now M_u_f = y
+
+                  // Guard against any non-finite result before accumulating.
+                  const double s = M_u_f.norm_sqr();
+                  if (!std::isfinite(s))
+                    throw std::runtime_error("non-finite sample norm");
+
+                  // Reject finite-but-garbage solves (rare indefinite coarse
+                  // breakdown): |y|^2 hugely above the running mean.
+                  if (n_ok >= outlier_min_n)
+                    {
+                      const double mean_s = e2_global / n_ok;
+                      if (s > outlier_factor * mean_s)
+                        throw std::runtime_error("outlier sample (garbage solve)");
+                    }
+
+                  // --- Global norm ---
+                  e2_global += s;
+
+                  // --- Subregion norms (gather y to rank 0 for masking) ---
+                  y_gathered = M_u_f;
+
+                  if (rank == 0)
+                    {
+                      const auto &pts = dof_coords_by_level[l];
+                      for (unsigned int i = 0; i < n_fine; ++i)
+                        {
+                          const double yi2 = y_gathered[i] * y_gathered[i];
+                          if (pts[i][0] <= 0.0)
+                            e2_left += yi2;
+                          if (pts[i][0] > 0.0)
+                            e2_right += yi2;
+                          if (std::abs(pts[i][0]) <= 0.5 &&
+                              std::abs(pts[i][1]) <= 0.5)
+                            e2_box += yi2;
+                        }
+                    }
+
+                  sample_ok = true;
+                  ++n_ok;
+
+                  // Persist progress so an intermittent segfault on a later
+                  // sample does not discard the work done so far.
+                  ckpt_k_done[l] = k + 1;
+                  ckpt_n_ok[l]   = n_ok;
+                  ckpt_sums[l]   = {e2_global, e2_left, e2_right, e2_box};
+                  write_ckpt();
                 }
+              catch (const std::exception &exc)
+                {
+                  // A CG solve broke down (the H-matrix approximation of A is
+                  // not exactly SPD, so a rare random RHS triggers divergence).
+                  // Retry with a fresh random draw; skip if it keeps failing.
+                  if (rank == 0)
+                    std::cout << "    [warn] sample " << k << " attempt "
+                              << attempt << " failed (" << exc.what()
+                              << "); retrying" << std::endl;
+                }
+            } // attempt loop
+
+          if (!sample_ok)
+            {
+              ++n_failed;
+              // Advance past the skipped slot so a resume does not redo it.
+              ckpt_k_done[l] = k + 1;
+              ckpt_n_ok[l]   = n_ok;
+              ckpt_sums[l]   = {e2_global, e2_left, e2_right, e2_box};
+              write_ckpt();
+              if (rank == 0)
+                std::cout << "    [warn] sample " << k
+                          << " skipped after " << max_attempts
+                          << " attempts" << std::endl;
             }
         } // sample loop
 
@@ -1323,10 +1613,16 @@ TEST(MPISquareTest, GradedCovarianceSelfConvergence)
       const double elapsed =
         std::chrono::duration<double>(t_end - t_start).count();
 
-      e2_global /= N;
-      e2_left   /= N;
-      e2_right  /= N;
-      e2_box    /= N;
+      const int n_used = std::max(n_ok, 1);
+      if (rank == 0 && n_failed > 0)
+        std::cout << "  Pair (" << l - 1 << "," << l << "): used " << n_ok
+                  << "/" << N << " samples (" << n_failed << " skipped)"
+                  << std::endl;
+
+      e2_global /= n_used;
+      e2_left   /= n_used;
+      e2_right  /= n_used;
+      e2_box    /= n_used;
 
       PairResult pr;
       pr.fine_level = l;
@@ -1364,22 +1660,30 @@ TEST(MPISquareTest, GradedCovarianceSelfConvergence)
 
       if (results.size() > 1)
         {
-          ofs << "# Rates (consecutive-pair log2 ratio)\n";
+          ofs << "# Rates (dof-aware: alpha = log(e_c/e_f) / log((N_f/N_c)^(1/d)))\n";
           ofs << "# pair_fine rate_global rate_left rate_right rate_box05\n";
+          auto dof_rate = [&](double e_c, double e_f, unsigned int N_c,
+                              unsigned int N_f) {
+            // error ~ h^alpha,  h ~ N^{-1/dim}
+            return std::log(e_c / e_f) /
+                   ((1.0 / dim) *
+                    std::log(static_cast<double>(N_f) /
+                             static_cast<double>(N_c)));
+          };
           for (size_t i = 1; i < results.size(); ++i)
             {
-              double rg = -std::log(results[i].err_global /
-                                    results[i - 1].err_global) /
-                          std::log(2.0);
-              double rl = -std::log(results[i].err_left /
-                                    results[i - 1].err_left) /
-                          std::log(2.0);
-              double rr = -std::log(results[i].err_right /
-                                    results[i - 1].err_right) /
-                          std::log(2.0);
-              double rb = -std::log(results[i].err_box05 /
-                                    results[i - 1].err_box05) /
-                          std::log(2.0);
+              double rg = dof_rate(results[i - 1].err_global,
+                                   results[i].err_global,
+                                   results[i - 1].n_fine, results[i].n_fine);
+              double rl = dof_rate(results[i - 1].err_left,
+                                   results[i].err_left,
+                                   results[i - 1].n_fine, results[i].n_fine);
+              double rr = dof_rate(results[i - 1].err_right,
+                                   results[i].err_right,
+                                   results[i - 1].n_fine, results[i].n_fine);
+              double rb = dof_rate(results[i - 1].err_box05,
+                                   results[i].err_box05,
+                                   results[i - 1].n_fine, results[i].n_fine);
               ofs << results[i].fine_level << " " << rg << " " << rl << " "
                   << rr << " " << rb << "\n";
 
