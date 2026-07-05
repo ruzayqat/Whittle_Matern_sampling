@@ -47,14 +47,18 @@ def read_data(path: str) -> List[Tuple[float, float, float, float, float, float,
     return rows
 
 
+DIM = 2  # spatial dimension; rate = log(e_c/e_f) / ((1/DIM)*log(N_f/N_c))
+
+
 def compute_rates(ns: List[float], es: List[float]) -> List[Tuple[float, float, float]]:
+    """h-based rate: log(e_c/e_f) / ((1/DIM)*log(N_f/N_c)), so error ~ h^rate."""
     out: List[Tuple[float, float, float]] = []
     for i in range(len(ns) - 1):
         n1, e1 = ns[i], es[i]
         n2, e2 = ns[i + 1], es[i + 1]
         if n2 <= n1 or e1 <= 0.0 or e2 <= 0.0:
             continue
-        rate = math.log(e1 / e2) / math.log(n2 / n1)
+        rate = math.log(e1 / e2) / ((1.0 / DIM) * math.log(n2 / n1))
         out.append((math.sqrt(n1 * n2), math.sqrt(e1 * e2), rate))
     return out
 

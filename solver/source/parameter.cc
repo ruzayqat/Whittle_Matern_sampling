@@ -49,6 +49,8 @@ TestParameters<dim>::TestParameters()
   , has_fractional_power_for_user_index(max_fractional_power_user_index + 1,
                                         false)
   , kappa(1)
+  , kappa_by_user_index(max_kappa_user_index + 1)
+  , has_kappa_for_user_index(max_kappa_user_index + 1, false)
   , fractional_power_derivative(dim)
   , coefficient(1)
   , rhs(1)
@@ -93,6 +95,18 @@ TestParameters<dim>::TestParameters()
   kappa.declare_parameters(*this, dim);
   this->leave_subsection();
 
+  for (unsigned int user_index = 0; user_index <= max_kappa_user_index;
+       ++user_index)
+    {
+      kappa_by_user_index[user_index] =
+        std::make_shared<dealii::Functions::ParsedFunction<dim>>(1);
+
+      this->enter_subsection("Kappa Function user_index " +
+                             std::to_string(user_index));
+      kappa_by_user_index[user_index]->declare_parameters(*this, dim);
+      this->leave_subsection();
+    }
+
   this->enter_subsection("Coefficient Function");
   coefficient.declare_parameters(*this, dim);
   this->leave_subsection();
@@ -107,6 +121,11 @@ TestParameters<dim>::TestParameters()
     fractional_power_user_index_list,
     "Comma-separated user_index values that define per-user-index fractional "
     "power subsections.");
+  add_parameter(
+    "Kappa user_index list",
+    kappa_user_index_list,
+    "Comma-separated user_index values that define per-user-index Kappa "
+    "Function subsections (region-dependent range parameter kappa).");
   add_parameter("deal.II verbose level", dealii_verbose_level);
 }
 
@@ -175,6 +194,30 @@ TestParameters<dim>::initialize(const std::string &inputFileName,
           this->enter_subsection("Fractional Power Derivative Function");
           fractional_power_derivative.parse_parameters(*this);
           this->leave_subsection();
+
+          std::fill(has_kappa_for_user_index.begin(),
+                    has_kappa_for_user_index.end(),
+                    false);
+          const auto kappa_user_indices =
+            parse_user_index_list(kappa_user_index_list);
+
+          for (const auto user_index : kappa_user_indices)
+            {
+              if (user_index > max_kappa_user_index)
+                {
+                  throw ExcMessage(
+                    "user_index " + std::to_string(user_index) +
+                    " in Kappa user_index list exceeds the supported "
+                    "maximum " +
+                    std::to_string(max_kappa_user_index));
+                }
+
+              this->enter_subsection("Kappa Function user_index " +
+                                     std::to_string(user_index));
+              kappa_by_user_index[user_index]->parse_parameters(*this);
+              this->leave_subsection();
+              has_kappa_for_user_index[user_index] = true;
+            }
 
           this->enter_subsection("Coefficient Function");
           coefficient.parse_parameters(*this);

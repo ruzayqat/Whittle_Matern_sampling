@@ -560,7 +560,9 @@ MPIVariableOrder<dim>::assemble_system()
                 const double JxW    = fe_values.JxW(q);
                 const double weight = quad_values[quad_count + q];
 
-                const double kappa = prm->constants.kappa;
+                const double kappa =
+                  prm->kappa_value(cell->user_index(),
+                                   fe_values.quadrature_point(q));
                 const double power =
                   prm->fractional_power_value(cell->user_index(),
                                               fe_values.quadrature_point(q));

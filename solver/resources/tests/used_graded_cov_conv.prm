@@ -12,7 +12,7 @@ subsection CG Solver Settings
   set Absolute tolerance = 3e-3     # default: 1e-20
   set Max iterations     = 10000
   set Precondition type  = identity
-  set Print iterations   = true     # default: false
+  set Print iterations   = false
   set Relevant tolerance = 0.0001
   set Solver type        = minres   # default: cg
 end
@@ -126,8 +126,8 @@ end
 
 
 subsection Fractional Order Range Settings
-  set Max order = 0.9
-  set Min order = 0.8 # default: 0.5
+  set Max order = 0.85 # default: 0.9
+  set Min order = 0.65 # default: 0.5
 end
 
 
@@ -196,7 +196,7 @@ subsection Fractional Power Function
   # If the function you are describing represents a vector-valued function
   # with multiple components, then separate the expressions for individual
   # components by a semicolon.
-  set Function expression = x>0?0.9:0.8 # default: 0; 0
+  set Function expression = sqrt(x^2+y^2)<0.5?0.65:0.85 # default: 0; 0
 
   # The names of the variables as they will be used in the function, separated
   # by commas. By default, the names of variables at which the function will
@@ -937,13 +937,13 @@ end
 
 subsection Quadrature Settings
   # Quadrature degree for the far-field case.
-  set Quadrature order for far field      = 1
+  set Quadrature order for far field      = 5 # default: 1
 
   # Quadrature degree for the near-field case in eta direction.
-  set Quadrature order for near field eta = 7 # default: 3
+  set Quadrature order for near field eta = 9 # default: 3
 
   # Quadrature degree for the near-field case in xi direction.
-  set Quadrature order for near field xi  = 3
+  set Quadrature order for near field xi  = 8 # default: 3
 end
 
 
@@ -1005,15 +1005,15 @@ subsection Triangulation settings
 
   # The domain can be cube, l-shaped, cube slit or a msh-file using a relative
   # path
-  set Domain type                  = graded_rectangle # default: disk
+  set Domain type                  = graded_disk  # default: disk
 
   # Grading exponent varsigma >= 1 (1 = quasi-uniform)
-  set Mesh grading exponent        = 2.5              # default: 1
+  set Mesh grading exponent        = 2.4615384615 # default: 1
   set Nonlocal boundary condition  = false
   set Number of global refinements = 2
 
   # Generate a boundary-graded mesh (square domain only)
-  set Use graded mesh              = true             # default: false
+  set Use graded mesh              = true         # default: false
 end
 
 

@@ -295,6 +295,423 @@ namespace
 } // namespace
 
 
+namespace
+{
+  template <int dim>
+  void
+  run_solution_self_convergence(const std::string &prm_file,
+                                const std::string &used_prm_file,
+                                const std::string &default_dat_file,
+                                const std::string &label)
+  {
+    // Read env vars
+    const char  *env_level     = std::getenv("LEVEL");
+    const char  *env_min_level = std::getenv("MIN_LEVEL");
+    const char  *env_n_samples = std::getenv("N_SAMPLES");
+    const char  *env_dat_file  = std::getenv("DAT_FILE");
+    const char  *env_use_mg    = std::getenv("USE_MG");
+    unsigned int level         = env_level ? std::atoi(env_level) : 1;
+    unsigned int n_samples     = env_n_samples ? std::atoi(env_n_samples) : 100;
+    bool         use_multigrid = (env_use_mg != nullptr);
+
+    // Backward compatibility:
+    // - new mode: set MIN_LEVEL and LEVEL (LEVEL is finest)
+    // - old mode: set LEVEL only, interpreted as pair (coarse=LEVEL,
+    // fine=LEVEL+1)
+    const bool         has_min_level = (env_min_level != nullptr);
+    const unsigned int min_level =
+      has_min_level ? std::atoi(env_min_level) : level;
+    const unsigned int fine_level = has_min_level ? level : (level + 1);
+
+    AssertThrow(min_level < fine_level,
+                ExcMessage(
+                  "Require MIN_LEVEL < LEVEL for SolutionSelfConvergence"));
+
+    auto prm = std::make_shared<TestParameters<dim>>();
+    prm->initialize(RESOURCE_DIR + ("/tests/" + prm_file),
+                    RESOURCE_DIR + ("/tests/" + used_prm_file));
+
+    MGLevelObject<MPIVariableOrder<dim>> operators(min_level, fine_level, prm);
+
+    const auto        &mpi_comm = operators[fine_level].get_mpi_communicator();
+    const unsigned int rank     = Utilities::MPI::this_mpi_process(mpi_comm);
+
+    if (rank == 0)
+      std::cout << "SolutionSelfConvergence (" << label
+                << "): min_level=" << min_level
+                << " fine_level=" << fine_level << " n_samples=" << n_samples
+                << " solver=" << (use_multigrid ? "multigrid" : "identity")
+                << std::endl;
+
+    for (int l = fine_level; l >= static_cast<int>(min_level); --l)
+      {
+        prm->triangulation_parameters.n_global_refinements = l;
+        operators[l].make_grid();
+        operators[l].setup_system();
+        operators[l].assemble_system();
+
+        if (rank == 0)
+          std::cout << "  level " << l
+                    << " ndofs=" << operators[l].get_dof_handler().n_dofs()
+                    << std::endl;
+      }
+
+    // Build transfer operators (prolongation P and restriction R)
+    MGSimplexNestedTransfer<dim> transfers;
+    transfers.build(operators);
+
+    // Fine-level references
+    const auto &fine_dh          = operators[fine_level].get_dof_handler();
+    const auto &fine_constraints = operators[fine_level].get_constraints();
+    const auto &fine_owned       = operators[fine_level].get_locally_owned_dofs();
+
+    // Assemble interior mass matrices on fine level (for three regions: left,
+    // right, global)  [used for reference-based errors]
+    TrilinosWrappers::SparseMatrix fine_mass_left;
+    TrilinosWrappers::SparseMatrix fine_mass_right;
+    TrilinosWrappers::SparseMatrix fine_mass_global;
+    assemble_interior_mass_matrix(operators[fine_level], fine_mass_left, "left");
+    assemble_interior_mass_matrix(operators[fine_level],
+                                  fine_mass_right,
+                                  "right");
+    assemble_interior_mass_matrix(operators[fine_level], fine_mass_global, "");
+
+    // Assemble per-level mass matrices (for consecutive-pair self-convergence)
+    // E_l = ||u_l - P_{l,l-1} u_{l-1}||_{M_l}
+    std::map<unsigned int, TrilinosWrappers::SparseMatrix> level_mass_left;
+    std::map<unsigned int, TrilinosWrappers::SparseMatrix> level_mass_right;
+    std::map<unsigned int, TrilinosWrappers::SparseMatrix> level_mass_global;
+    for (unsigned int l = min_level + 1; l <= fine_level; ++l)
+      {
+        assemble_interior_mass_matrix(operators[l], level_mass_left[l], "left");
+        assemble_interior_mass_matrix(operators[l],
+                                      level_mass_right[l],
+                                      "right");
+        assemble_interior_mass_matrix(operators[l], level_mass_global[l], "");
+      }
+
+    // Random generator (operates on fine mesh)
+    dealii::spde::DistributedRandomVectorGenerator<dim> random_generator(mpi_comm,
+                                                                         0.0,
+                                                                         1.0);
+
+    // Per-level vectors and accumulators (three error types each).
+    std::map<unsigned int, TrilinosWrappers::MPI::Vector> rhs_by_level;
+    std::map<unsigned int, TrilinosWrappers::MPI::Vector> solution_by_level;
+    // Reference-based accumulators: ||u_fine - P_l^fine u_l||_{M_fine}
+    std::map<unsigned int, double> sum_sq_error_left;
+    std::map<unsigned int, double> sum_sq_error_right;
+    std::map<unsigned int, double> sum_sq_error_global;
+    // Consecutive-pair accumulators: ||u_l - P_{l,l-1} u_{l-1}||_{M_l}
+    std::map<unsigned int, double> sum_sq_self_left;
+    std::map<unsigned int, double> sum_sq_self_right;
+    std::map<unsigned int, double> sum_sq_self_global;
+
+    for (unsigned int l = min_level; l <= fine_level; ++l)
+      {
+        const auto &owned = operators[l].get_locally_owned_dofs();
+        rhs_by_level.emplace(l,
+                             TrilinosWrappers::MPI::Vector(owned, mpi_comm));
+        solution_by_level.emplace(
+          l, TrilinosWrappers::MPI::Vector(owned, mpi_comm));
+        sum_sq_error_left[l]   = 0.0;
+        sum_sq_error_right[l]  = 0.0;
+        sum_sq_error_global[l] = 0.0;
+        sum_sq_self_left[l]    = 0.0;
+        sum_sq_self_right[l]   = 0.0;
+        sum_sq_self_global[l]  = 0.0;
+      }
+
+    TrilinosWrappers::MPI::Vector diff(fine_owned, mpi_comm);
+    TrilinosWrappers::MPI::Vector M_diff_left(fine_owned, mpi_comm);
+    TrilinosWrappers::MPI::Vector M_diff_right(fine_owned, mpi_comm);
+    TrilinosWrappers::MPI::Vector M_diff_global(fine_owned, mpi_comm);
+
+    std::map<unsigned int, unsigned int> solver_iterations;
+
+    for (unsigned int kk = 0; kk < n_samples; ++kk)
+      {
+        // (a) Generate random RHS only on finest level.
+        auto &rhs_fine = rhs_by_level[fine_level];
+        rhs_fine       = 0;
+        random_generator.get_distributed_random_rhs(fine_dh,
+                                                    fine_constraints,
+                                                    rhs_fine);
+
+        // (b) Restrict finest RHS down to all coarser levels.
+        for (unsigned int l = fine_level; l > min_level; --l)
+          {
+            auto &rhs_coarse = rhs_by_level[l - 1];
+            rhs_coarse       = 0;
+            transfers.restrict_and_add(l, rhs_coarse, rhs_by_level[l]);
+            operators[l - 1].get_constraints().distribute(rhs_coarse);
+          }
+
+        // (c) Solve on all levels with their restricted RHS.
+        //     - Coarsest level: identity preconditioner
+        //     - Higher levels: optional MG preconditioner over [min_level, l]
+        for (unsigned int l = min_level; l <= fine_level; ++l)
+          {
+            operators[l].get_rhs()      = rhs_by_level[l];
+            operators[l].get_solution() = 0;
+
+            if (!use_multigrid || l == min_level)
+              {
+                operators[l].solve();
+                solver_iterations[l] =
+                  0; // Identity solver doesn't report iterations
+              }
+            else
+              {
+                using VectorType      = TrilinosWrappers::MPI::Vector;
+                using LevelMatrixType = MPIVariableOrder<dim>;
+                using SmootherType    = VOJacobi<LevelMatrixType>;
+                using MGTransferType  = MGSimplexNestedTransfer<dim>;
+                using PreconditionType =
+                  PreconditionMG<dim, VectorType, MGTransferType>;
+
+                mg::Matrix<VectorType> mg_matrix(operators);
+
+                MGLevelObject<typename SmootherType::AdditionalData>
+                  smoother_data(min_level,
+                                fine_level,
+                                prm->multigrid_parameters.smoother_parameter);
+
+                MGSmootherPrimitivePrecondition<LevelMatrixType,
+                                                SmootherType,
+                                                VectorType>
+                  mg_smoother;
+                mg_smoother.set_steps(
+                  prm->multigrid_parameters.smoother_n_steps);
+                mg_smoother.initialize(operators, smoother_data);
+                mg_smoother.set_symmetric(true);
+
+                SolverControl coarse_grid_solver_control(
+                  prm->multigrid_parameters.coarse_solver_maxiter,
+                  prm->multigrid_parameters.coarse_solver_abstol,
+                  false,
+                  false);
+                PreconditionIdentity              precondition_identity;
+                PrimitiveVectorMemory<VectorType> coarse_mem;
+                SolverCG<VectorType>              coarse_grid_solver(
+                  coarse_grid_solver_control, coarse_mem);
+                MGCoarseGridIterativeSolver<VectorType,
+                                            SolverCG<VectorType>,
+                                            LevelMatrixType,
+                                            PreconditionIdentity>
+                  mg_coarse_grid(coarse_grid_solver,
+                                 operators[min_level],
+                                 precondition_identity);
+
+                Multigrid<VectorType> mg(mg_matrix,
+                                         mg_coarse_grid,
+                                         transfers,
+                                         mg_smoother,
+                                         mg_smoother,
+                                         min_level,
+                                         l);
+
+                if (prm->multigrid_parameters.cycle_type == "w_cycle")
+                  mg.set_cycle(Multigrid<VectorType>::w_cycle);
+                else
+                  mg.set_cycle(Multigrid<VectorType>::v_cycle);
+
+                PreconditionType preconditioner(operators[l].get_dof_handler(),
+                                                mg,
+                                                transfers);
+
+                SolverControl solver_control(prm->solver_parameters.maxiter,
+                                             prm->solver_parameters.abstol);
+                PrimitiveVectorMemory<VectorType> mem;
+                SolverCG<VectorType>              solver(solver_control, mem);
+
+                if (rank == 0)
+                  {
+                    solver.connect_condition_number_slot(
+                      [l](double condition_number) {
+                        std::cout << "  [MG level " << l
+                                  << "] Estimated condition number: "
+                                  << condition_number << std::endl;
+                      });
+
+                    solver.connect([l](const unsigned int iteration,
+                                       const double       check_value,
+                                       const VectorType &) {
+                      std::cout << "  [MG level " << l << "] PCG iterate "
+                                << iteration << ": " << check_value
+                                << std::endl;
+                      return SolverControl::success;
+                    });
+                  }
+
+                solver.solve(operators[l],
+                             operators[l].get_solution(),
+                             operators[l].get_rhs(),
+                             preconditioner);
+
+                solver_iterations[l] = solver_control.last_step();
+              }
+
+            solution_by_level[l] = operators[l].get_solution();
+          }
+
+        // (d) Compare each level against finest solution in finest mass norm.
+        const auto &u_fine = solution_by_level[fine_level];
+        for (unsigned int l = min_level; l <= fine_level; ++l)
+          {
+            double sq_error_left   = 0.0;
+            double sq_error_right  = 0.0;
+            double sq_error_global = 0.0;
+
+            if (l == fine_level)
+              {
+                sq_error_left   = 0.0;
+                sq_error_right  = 0.0;
+                sq_error_global = 0.0;
+              }
+            else
+              {
+                TrilinosWrappers::MPI::Vector u_lifted = solution_by_level[l];
+                for (unsigned int up = l + 1; up <= fine_level; ++up)
+                  {
+                    TrilinosWrappers::MPI::Vector u_next(
+                      operators[up].get_locally_owned_dofs(), mpi_comm);
+                    u_next = 0;
+                    transfers.prolongate(up, u_next, u_lifted);
+                    u_lifted = u_next;
+                  }
+
+                diff = u_fine;
+                diff -= u_lifted;
+
+                // Compute three regional/global errors
+                // Left region: x <= 0
+                M_diff_left = 0;
+                fine_mass_left.vmult(M_diff_left, diff);
+                sq_error_left = diff * M_diff_left;
+
+                // Right region: x > 0
+                M_diff_right = 0;
+                fine_mass_right.vmult(M_diff_right, diff);
+                sq_error_right = diff * M_diff_right;
+
+                // Global domain
+                M_diff_global = 0;
+                fine_mass_global.vmult(M_diff_global, diff);
+                sq_error_global = diff * M_diff_global;
+              }
+
+            sum_sq_error_left[l] += sq_error_left;
+            sum_sq_error_right[l] += sq_error_right;
+            sum_sq_error_global[l] += sq_error_global;
+          }
+
+        // (e) Consecutive-pair self-convergence:
+        //     E_l = ||u_l - P_{l,l-1} u_{l-1}||_{M_l}  for l > min_level
+        for (unsigned int l = min_level + 1; l <= fine_level; ++l)
+          {
+            const auto &owned_l = operators[l].get_locally_owned_dofs();
+            TrilinosWrappers::MPI::Vector u_coarse_prolongated(owned_l,
+                                                                mpi_comm);
+            u_coarse_prolongated = 0;
+            transfers.prolongate(l,
+                                 u_coarse_prolongated,
+                                 solution_by_level[l - 1]);
+
+            TrilinosWrappers::MPI::Vector diff_self(owned_l, mpi_comm);
+            diff_self = solution_by_level[l];
+            diff_self -= u_coarse_prolongated;
+
+            TrilinosWrappers::MPI::Vector Mdiff(owned_l, mpi_comm);
+
+            Mdiff = 0;
+            level_mass_left[l].vmult(Mdiff, diff_self);
+            sum_sq_self_left[l] += diff_self * Mdiff;
+
+            Mdiff = 0;
+            level_mass_right[l].vmult(Mdiff, diff_self);
+            sum_sq_self_right[l] += diff_self * Mdiff;
+
+            Mdiff = 0;
+            level_mass_global[l].vmult(Mdiff, diff_self);
+            sum_sq_self_global[l] += diff_self * Mdiff;
+          }
+
+        if (rank == 0 && ((kk + 1) % 10 == 0))
+          std::cout
+            << "  sample " << kk + 1 << "/" << n_samples
+            << "  sq_error_left(min_level)="
+            << sum_sq_error_left[min_level] / static_cast<double>(kk + 1)
+            << std::endl;
+      }
+
+    if (rank == 0)
+      {
+        std::string dat_path =
+          env_dat_file ? std::string(env_dat_file) : default_dat_file;
+        std::ofstream ofs(dat_path, std::ios::app);
+
+        // Header
+        ofs
+          << "# Reference-based errors: rmsE = sqrt(E[||u_fine - P u_l||^2_{M_fine}])\\n";
+        ofs << "# level ndofs rms_ref_left rms_ref_right rms_ref_global\\n";
+
+        for (unsigned int l = min_level; l <= fine_level; ++l)
+          {
+            const double rms_error_left =
+              std::sqrt(sum_sq_error_left[l] / n_samples);
+            const double rms_error_right =
+              std::sqrt(sum_sq_error_right[l] / n_samples);
+            const double rms_error_global =
+              std::sqrt(sum_sq_error_global[l] / n_samples);
+            const auto ndofs = operators[l].get_dof_handler().n_dofs();
+            const auto iters = solver_iterations[l];
+
+            std::string solver_info = "";
+            if (use_multigrid && l > min_level)
+              solver_info = " [MG iters=" + std::to_string(iters) + "]";
+            else if (l == min_level && use_multigrid)
+              solver_info = " [identity]";
+
+            std::cout << "RefBased result: level=" << l << " ndofs=" << ndofs
+                      << " rms_error_left=" << rms_error_left
+                      << " rms_error_right=" << rms_error_right
+                      << " rms_error_global=" << rms_error_global
+                      << solver_info << std::endl;
+            ofs << l << " " << ndofs << " " << rms_error_left << " "
+                << rms_error_right << " " << rms_error_global << "\\n";
+          }
+
+        // Consecutive-pair self-convergence: E_l = ||u_l - P_{l,l-1}
+        // u_{l-1}||_{M_l}
+        ofs
+          << "# Consecutive-pair self-convergence: E_l = sqrt(E[||u_l - P u_{l-1}||^2_{M_l}])\\n";
+        ofs << "# level ndofs rms_self_left rms_self_right rms_self_global\\n";
+
+        for (unsigned int l = min_level + 1; l <= fine_level; ++l)
+          {
+            const double rms_self_left =
+              std::sqrt(sum_sq_self_left[l] / n_samples);
+            const double rms_self_right =
+              std::sqrt(sum_sq_self_right[l] / n_samples);
+            const double rms_self_global =
+              std::sqrt(sum_sq_self_global[l] / n_samples);
+            const auto ndofs = operators[l].get_dof_handler().n_dofs();
+
+            std::cout << "SelfConv result: level=" << l << " ndofs=" << ndofs
+                      << " rms_self_left=" << rms_self_left
+                      << " rms_self_right=" << rms_self_right
+                      << " rms_self_global=" << rms_self_global << std::endl;
+            ofs << l << " " << ndofs << " " << rms_self_left << " "
+                << rms_self_right << " " << rms_self_global << "\\n";
+          }
+
+        ofs.close();
+      }
+  }
+} // namespace
+
+
 // ===========================================================================
 // Test 1: Generate N_SAMPLES MC samples at a given refinement level
 // ===========================================================================
@@ -379,404 +796,20 @@ TEST(MPISquareTest, GenerateSamples)
 TEST(MPISquareTest, SolutionSelfConvergence)
 {
   const unsigned int dim = 2;
+  run_solution_self_convergence<dim>("mpi_spde_square_test.prm",
+                                     "used_mpi_spde_square_sol_conv.prm",
+                                     "square_sol_conv.dat",
+                                     "square");
+}
 
-  // Read env vars
-  const char  *env_level     = std::getenv("LEVEL");
-  const char  *env_min_level = std::getenv("MIN_LEVEL");
-  const char  *env_n_samples = std::getenv("N_SAMPLES");
-  const char  *env_dat_file  = std::getenv("DAT_FILE");
-  const char  *env_use_mg    = std::getenv("USE_MG");
-  unsigned int level         = env_level ? std::atoi(env_level) : 1;
-  unsigned int n_samples     = env_n_samples ? std::atoi(env_n_samples) : 100;
-  bool         use_multigrid = (env_use_mg != nullptr);
 
-  // Backward compatibility:
-  // - new mode: set MIN_LEVEL and LEVEL (LEVEL is finest)
-  // - old mode: set LEVEL only, interpreted as pair (coarse=LEVEL,
-  // fine=LEVEL+1)
-  const bool         has_min_level = (env_min_level != nullptr);
-  const unsigned int min_level =
-    has_min_level ? std::atoi(env_min_level) : level;
-  const unsigned int fine_level = has_min_level ? level : (level + 1);
-
-  AssertThrow(min_level < fine_level,
-              ExcMessage(
-                "Require MIN_LEVEL < LEVEL for SolutionSelfConvergence"));
-
-  auto prm = std::make_shared<TestParameters<dim>>();
-  prm->initialize(RESOURCE_DIR "/tests/mpi_spde_square_test.prm",
-                  RESOURCE_DIR "/tests/used_mpi_spde_square_sol_conv.prm");
-
-  MGLevelObject<MPIVariableOrder<dim>> operators(min_level, fine_level, prm);
-
-  const auto        &mpi_comm = operators[fine_level].get_mpi_communicator();
-  const unsigned int rank     = Utilities::MPI::this_mpi_process(mpi_comm);
-
-  if (rank == 0)
-    std::cout << "SolutionSelfConvergence (square): min_level=" << min_level
-              << " fine_level=" << fine_level << " n_samples=" << n_samples
-              << " solver=" << (use_multigrid ? "multigrid" : "identity")
-              << std::endl;
-
-  for (int l = fine_level; l >= static_cast<int>(min_level); --l)
-    {
-      prm->triangulation_parameters.n_global_refinements = l;
-      operators[l].make_grid();
-      operators[l].setup_system();
-      operators[l].assemble_system();
-
-      if (rank == 0)
-        std::cout << "  level " << l
-                  << " ndofs=" << operators[l].get_dof_handler().n_dofs()
-                  << std::endl;
-    }
-
-  // Build transfer operators (prolongation P and restriction R)
-  MGSimplexNestedTransfer<dim> transfers;
-  transfers.build(operators);
-
-  // Fine-level references
-  const auto &fine_dh          = operators[fine_level].get_dof_handler();
-  const auto &fine_constraints = operators[fine_level].get_constraints();
-  const auto &fine_owned       = operators[fine_level].get_locally_owned_dofs();
-
-  // Assemble interior mass matrices on fine level (for three regions: left,
-  // right, global)  [used for reference-based errors]
-  TrilinosWrappers::SparseMatrix fine_mass_left;
-  TrilinosWrappers::SparseMatrix fine_mass_right;
-  TrilinosWrappers::SparseMatrix fine_mass_global;
-  assemble_interior_mass_matrix(operators[fine_level], fine_mass_left, "left");
-  assemble_interior_mass_matrix(operators[fine_level],
-                                fine_mass_right,
-                                "right");
-  assemble_interior_mass_matrix(operators[fine_level], fine_mass_global, "");
-
-  // Assemble per-level mass matrices (for consecutive-pair self-convergence)
-  // E_l = ||u_l - P_{l,l-1} u_{l-1}||_{M_l}
-  std::map<unsigned int, TrilinosWrappers::SparseMatrix> level_mass_left;
-  std::map<unsigned int, TrilinosWrappers::SparseMatrix> level_mass_right;
-  std::map<unsigned int, TrilinosWrappers::SparseMatrix> level_mass_global;
-  for (unsigned int l = min_level + 1; l <= fine_level; ++l)
-    {
-      assemble_interior_mass_matrix(operators[l], level_mass_left[l], "left");
-      assemble_interior_mass_matrix(operators[l], level_mass_right[l], "right");
-      assemble_interior_mass_matrix(operators[l], level_mass_global[l], "");
-    }
-
-  // Random generator (operates on fine mesh)
-  dealii::spde::DistributedRandomVectorGenerator<dim> random_generator(mpi_comm,
-                                                                       0.0,
-                                                                       1.0);
-
-  // Per-level vectors and accumulators (three error types each).
-  std::map<unsigned int, TrilinosWrappers::MPI::Vector> rhs_by_level;
-  std::map<unsigned int, TrilinosWrappers::MPI::Vector> solution_by_level;
-  // Reference-based accumulators: ||u_fine - P_l^fine u_l||_{M_fine}
-  std::map<unsigned int, double> sum_sq_error_left;
-  std::map<unsigned int, double> sum_sq_error_right;
-  std::map<unsigned int, double> sum_sq_error_global;
-  // Consecutive-pair accumulators: ||u_l - P_{l,l-1} u_{l-1}||_{M_l}
-  std::map<unsigned int, double> sum_sq_self_left;
-  std::map<unsigned int, double> sum_sq_self_right;
-  std::map<unsigned int, double> sum_sq_self_global;
-
-  for (unsigned int l = min_level; l <= fine_level; ++l)
-    {
-      const auto &owned = operators[l].get_locally_owned_dofs();
-      rhs_by_level.emplace(l, TrilinosWrappers::MPI::Vector(owned, mpi_comm));
-      solution_by_level.emplace(l,
-                                TrilinosWrappers::MPI::Vector(owned, mpi_comm));
-      sum_sq_error_left[l]   = 0.0;
-      sum_sq_error_right[l]  = 0.0;
-      sum_sq_error_global[l] = 0.0;
-      sum_sq_self_left[l]    = 0.0;
-      sum_sq_self_right[l]   = 0.0;
-      sum_sq_self_global[l]  = 0.0;
-    }
-
-  TrilinosWrappers::MPI::Vector diff(fine_owned, mpi_comm);
-  TrilinosWrappers::MPI::Vector M_diff_left(fine_owned, mpi_comm);
-  TrilinosWrappers::MPI::Vector M_diff_right(fine_owned, mpi_comm);
-  TrilinosWrappers::MPI::Vector M_diff_global(fine_owned, mpi_comm);
-
-  std::map<unsigned int, unsigned int> solver_iterations;
-
-  for (unsigned int kk = 0; kk < n_samples; ++kk)
-    {
-      // (a) Generate random RHS only on finest level.
-      auto &rhs_fine = rhs_by_level[fine_level];
-      rhs_fine       = 0;
-      random_generator.get_distributed_random_rhs(fine_dh,
-                                                  fine_constraints,
-                                                  rhs_fine);
-
-      // (b) Restrict finest RHS down to all coarser levels.
-      for (unsigned int l = fine_level; l > min_level; --l)
-        {
-          auto &rhs_coarse = rhs_by_level[l - 1];
-          rhs_coarse       = 0;
-          transfers.restrict_and_add(l, rhs_coarse, rhs_by_level[l]);
-          operators[l - 1].get_constraints().distribute(rhs_coarse);
-        }
-
-      // (c) Solve on all levels with their restricted RHS.
-      //     - Coarsest level: identity preconditioner
-      //     - Higher levels: optional MG preconditioner over [min_level, l]
-      for (unsigned int l = min_level; l <= fine_level; ++l)
-        {
-          operators[l].get_rhs()      = rhs_by_level[l];
-          operators[l].get_solution() = 0;
-
-          if (!use_multigrid || l == min_level)
-            {
-              operators[l].solve();
-              solver_iterations[l] =
-                0; // Identity solver doesn't report iterations
-            }
-          else
-            {
-              using VectorType      = TrilinosWrappers::MPI::Vector;
-              using LevelMatrixType = MPIVariableOrder<dim>;
-              using SmootherType    = VOJacobi<LevelMatrixType>;
-              using MGTransferType  = MGSimplexNestedTransfer<dim>;
-              using PreconditionType =
-                PreconditionMG<dim, VectorType, MGTransferType>;
-
-              mg::Matrix<VectorType> mg_matrix(operators);
-
-              MGLevelObject<typename SmootherType::AdditionalData>
-                smoother_data(min_level,
-                              fine_level,
-                              prm->multigrid_parameters.smoother_parameter);
-
-              MGSmootherPrimitivePrecondition<LevelMatrixType,
-                                              SmootherType,
-                                              VectorType>
-                mg_smoother;
-              mg_smoother.set_steps(prm->multigrid_parameters.smoother_n_steps);
-              mg_smoother.initialize(operators, smoother_data);
-              mg_smoother.set_symmetric(true);
-
-              SolverControl coarse_grid_solver_control(
-                prm->multigrid_parameters.coarse_solver_maxiter,
-                prm->multigrid_parameters.coarse_solver_abstol,
-                false,
-                false);
-              PreconditionIdentity              precondition_identity;
-              PrimitiveVectorMemory<VectorType> coarse_mem;
-              SolverCG<VectorType>              coarse_grid_solver(
-                coarse_grid_solver_control, coarse_mem);
-              MGCoarseGridIterativeSolver<VectorType,
-                                          SolverCG<VectorType>,
-                                          LevelMatrixType,
-                                          PreconditionIdentity>
-                mg_coarse_grid(coarse_grid_solver,
-                               operators[min_level],
-                               precondition_identity);
-
-              Multigrid<VectorType> mg(mg_matrix,
-                                       mg_coarse_grid,
-                                       transfers,
-                                       mg_smoother,
-                                       mg_smoother,
-                                       min_level,
-                                       l);
-
-              if (prm->multigrid_parameters.cycle_type == "w_cycle")
-                mg.set_cycle(Multigrid<VectorType>::w_cycle);
-              else
-                mg.set_cycle(Multigrid<VectorType>::v_cycle);
-
-              PreconditionType preconditioner(operators[l].get_dof_handler(),
-                                              mg,
-                                              transfers);
-
-              SolverControl solver_control(prm->solver_parameters.maxiter,
-                                           prm->solver_parameters.abstol);
-              PrimitiveVectorMemory<VectorType> mem;
-              SolverCG<VectorType>              solver(solver_control, mem);
-
-              if (rank == 0)
-                {
-                  solver.connect_condition_number_slot(
-                    [l](double condition_number) {
-                      std::cout
-                        << "  [MG level " << l
-                        << "] Estimated condition number: " << condition_number
-                        << std::endl;
-                    });
-
-                  solver.connect([l](const unsigned int iteration,
-                                     const double       check_value,
-                                     const VectorType &) {
-                    std::cout << "  [MG level " << l << "] PCG iterate "
-                              << iteration << ": " << check_value << std::endl;
-                    return SolverControl::success;
-                  });
-                }
-
-              solver.solve(operators[l],
-                           operators[l].get_solution(),
-                           operators[l].get_rhs(),
-                           preconditioner);
-
-              solver_iterations[l] = solver_control.last_step();
-            }
-
-          solution_by_level[l] = operators[l].get_solution();
-        }
-
-      // (d) Compare each level against finest solution in finest mass norm.
-      const auto &u_fine = solution_by_level[fine_level];
-      for (unsigned int l = min_level; l <= fine_level; ++l)
-        {
-          double sq_error_left   = 0.0;
-          double sq_error_right  = 0.0;
-          double sq_error_global = 0.0;
-
-          if (l == fine_level)
-            {
-              sq_error_left   = 0.0;
-              sq_error_right  = 0.0;
-              sq_error_global = 0.0;
-            }
-          else
-            {
-              TrilinosWrappers::MPI::Vector u_lifted = solution_by_level[l];
-              for (unsigned int up = l + 1; up <= fine_level; ++up)
-                {
-                  TrilinosWrappers::MPI::Vector u_next(
-                    operators[up].get_locally_owned_dofs(), mpi_comm);
-                  u_next = 0;
-                  transfers.prolongate(up, u_next, u_lifted);
-                  u_lifted = u_next;
-                }
-
-              diff = u_fine;
-              diff -= u_lifted;
-
-              // Compute three regional/global errors
-              // Left region: x <= 0
-              M_diff_left = 0;
-              fine_mass_left.vmult(M_diff_left, diff);
-              sq_error_left = diff * M_diff_left;
-
-              // Right region: x > 0
-              M_diff_right = 0;
-              fine_mass_right.vmult(M_diff_right, diff);
-              sq_error_right = diff * M_diff_right;
-
-              // Global domain
-              M_diff_global = 0;
-              fine_mass_global.vmult(M_diff_global, diff);
-              sq_error_global = diff * M_diff_global;
-            }
-
-          sum_sq_error_left[l] += sq_error_left;
-          sum_sq_error_right[l] += sq_error_right;
-          sum_sq_error_global[l] += sq_error_global;
-        }
-
-      // (e) Consecutive-pair self-convergence:
-      //     E_l = ||u_l - P_{l,l-1} u_{l-1}||_{M_l}  for l > min_level
-      for (unsigned int l = min_level + 1; l <= fine_level; ++l)
-        {
-          const auto &owned_l = operators[l].get_locally_owned_dofs();
-          TrilinosWrappers::MPI::Vector u_coarse_prolongated(owned_l, mpi_comm);
-          u_coarse_prolongated = 0;
-          transfers.prolongate(l,
-                               u_coarse_prolongated,
-                               solution_by_level[l - 1]);
-
-          TrilinosWrappers::MPI::Vector diff_self(owned_l, mpi_comm);
-          diff_self = solution_by_level[l];
-          diff_self -= u_coarse_prolongated;
-
-          TrilinosWrappers::MPI::Vector Mdiff(owned_l, mpi_comm);
-
-          Mdiff = 0;
-          level_mass_left[l].vmult(Mdiff, diff_self);
-          sum_sq_self_left[l] += diff_self * Mdiff;
-
-          Mdiff = 0;
-          level_mass_right[l].vmult(Mdiff, diff_self);
-          sum_sq_self_right[l] += diff_self * Mdiff;
-
-          Mdiff = 0;
-          level_mass_global[l].vmult(Mdiff, diff_self);
-          sum_sq_self_global[l] += diff_self * Mdiff;
-        }
-
-      if (rank == 0 && ((kk + 1) % 10 == 0))
-        std::cout << "  sample " << kk + 1 << "/" << n_samples
-                  << "  sq_error_left(min_level)="
-                  << sum_sq_error_left[min_level] / static_cast<double>(kk + 1)
-                  << std::endl;
-    }
-
-  if (rank == 0)
-    {
-      std::string dat_path =
-        env_dat_file ? std::string(env_dat_file) : "square_sol_conv.dat";
-      std::ofstream ofs(dat_path, std::ios::app);
-
-      // Header
-      ofs
-        << "# Reference-based errors: rmsE = sqrt(E[||u_fine - P u_l||^2_{M_fine}])\n";
-      ofs << "# level ndofs rms_ref_left rms_ref_right rms_ref_global\n";
-
-      for (unsigned int l = min_level; l <= fine_level; ++l)
-        {
-          const double rms_error_left =
-            std::sqrt(sum_sq_error_left[l] / n_samples);
-          const double rms_error_right =
-            std::sqrt(sum_sq_error_right[l] / n_samples);
-          const double rms_error_global =
-            std::sqrt(sum_sq_error_global[l] / n_samples);
-          const auto ndofs = operators[l].get_dof_handler().n_dofs();
-          const auto iters = solver_iterations[l];
-
-          std::string solver_info = "";
-          if (use_multigrid && l > min_level)
-            solver_info = " [MG iters=" + std::to_string(iters) + "]";
-          else if (l == min_level && use_multigrid)
-            solver_info = " [identity]";
-
-          std::cout << "RefBased result: level=" << l << " ndofs=" << ndofs
-                    << " rms_error_left=" << rms_error_left
-                    << " rms_error_right=" << rms_error_right
-                    << " rms_error_global=" << rms_error_global << solver_info
-                    << std::endl;
-          ofs << l << " " << ndofs << " " << rms_error_left << " "
-              << rms_error_right << " " << rms_error_global << "\n";
-        }
-
-      // Consecutive-pair self-convergence: E_l = ||u_l - P_{l,l-1}
-      // u_{l-1}||_{M_l}
-      ofs
-        << "# Consecutive-pair self-convergence: E_l = sqrt(E[||u_l - P u_{l-1}||^2_{M_l}])\n";
-      ofs << "# level ndofs rms_self_left rms_self_right rms_self_global\n";
-
-      for (unsigned int l = min_level + 1; l <= fine_level; ++l)
-        {
-          const double rms_self_left =
-            std::sqrt(sum_sq_self_left[l] / n_samples);
-          const double rms_self_right =
-            std::sqrt(sum_sq_self_right[l] / n_samples);
-          const double rms_self_global =
-            std::sqrt(sum_sq_self_global[l] / n_samples);
-          const auto ndofs = operators[l].get_dof_handler().n_dofs();
-
-          std::cout << "SelfConv result: level=" << l << " ndofs=" << ndofs
-                    << " rms_self_left=" << rms_self_left
-                    << " rms_self_right=" << rms_self_right
-                    << " rms_self_global=" << rms_self_global << std::endl;
-          ofs << l << " " << ndofs << " " << rms_self_left << " "
-              << rms_self_right << " " << rms_self_global << "\n";
-        }
-
-      ofs.close();
-    }
+TEST(MPISquareTest, SolutionSelfConvergenceBump)
+{
+  const unsigned int dim = 2;
+  run_solution_self_convergence<dim>("mpi_spde_square_bump_test.prm",
+                                     "used_mpi_spde_square_bump_sol_conv.prm",
+                                     "square_bump_sol_conv.dat",
+                                     "square-bump");
 }
 
 
@@ -1209,22 +1242,33 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
       // Consecutive-pair rates
       if (results.size() > 1)
         {
-          ofs << "# Rates (consecutive-pair log2 ratio)\n";
+          ofs << "# Rates (dof-aware: alpha = log(e_c/e_f) / ((1/d)*log(N_f/N_c)))\n";
           ofs << "# pair_fine rate_global rate_left rate_right rate_box05\n";
+          auto dof_rate_cov = [&](double e_c, double e_f, unsigned int N_c,
+                                  unsigned int N_f) {
+            return std::log(e_c / e_f) /
+                   ((1.0 / dim) *
+                    std::log(static_cast<double>(N_f) /
+                             static_cast<double>(N_c)));
+          };
           for (size_t i = 1; i < results.size(); ++i)
             {
-              double rg =
-                -std::log(results[i].err_global / results[i - 1].err_global) /
-                std::log(2.0);
-              double rl =
-                -std::log(results[i].err_left / results[i - 1].err_left) /
-                std::log(2.0);
-              double rr =
-                -std::log(results[i].err_right / results[i - 1].err_right) /
-                std::log(2.0);
-              double rb =
-                -std::log(results[i].err_box05 / results[i - 1].err_box05) /
-                std::log(2.0);
+              double rg = dof_rate_cov(results[i - 1].err_global,
+                                       results[i].err_global,
+                                       results[i - 1].n_fine,
+                                       results[i].n_fine);
+              double rl = dof_rate_cov(results[i - 1].err_left,
+                                       results[i].err_left,
+                                       results[i - 1].n_fine,
+                                       results[i].n_fine);
+              double rr = dof_rate_cov(results[i - 1].err_right,
+                                       results[i].err_right,
+                                       results[i - 1].n_fine,
+                                       results[i].n_fine);
+              double rb = dof_rate_cov(results[i - 1].err_box05,
+                                       results[i].err_box05,
+                                       results[i - 1].n_fine,
+                                       results[i].n_fine);
               ofs << results[i].fine_level << " " << rg << " " << rl << " "
                   << rr << " " << rb << "\n";
 
@@ -1361,6 +1405,15 @@ TEST(MPISquareTest, GradedCovarianceSelfConvergence)
     double       err_box05;
   };
   std::vector<PairResult> results;
+
+  const bool is_disk_regions =
+    (prm->triangulation_parameters.domain_type == "graded_disk" ||
+     prm->triangulation_parameters.domain_type == "disk");
+  const double      interface_radius = 0.5;
+  const std::string region_a_label =
+    is_disk_regions ? "small_circle" : "left";
+  const std::string region_b_label =
+    is_disk_regions ? "big_circle" : "right";
 
   // --- Checkpoint state (crash-resilient MC accumulation) -------------------
   // The distributed H-matrix vmult can segfault intermittently (uncatchable by
@@ -1562,10 +1615,24 @@ TEST(MPISquareTest, GradedCovarianceSelfConvergence)
                       for (unsigned int i = 0; i < n_fine; ++i)
                         {
                           const double yi2 = y_gathered[i] * y_gathered[i];
-                          if (pts[i][0] <= 0.0)
-                            e2_left += yi2;
-                          if (pts[i][0] > 0.0)
-                            e2_right += yi2;
+                          if (is_disk_regions)
+                            {
+                              const double r = std::sqrt(
+                                pts[i][0] * pts[i][0] +
+                                pts[i][1] * pts[i][1]);
+                              if (r <= interface_radius)
+                                e2_left += yi2; // small circle
+                              else
+                                e2_right += yi2; // big circle + exterior
+                            }
+                          else
+                            {
+                              if (pts[i][0] <= 0.0)
+                                e2_left += yi2;
+                              if (pts[i][0] > 0.0)
+                                e2_right += yi2;
+                            }
+
                           if (std::abs(pts[i][0]) <= 0.5 &&
                               std::abs(pts[i][1]) <= 0.5)
                             e2_box += yi2;
@@ -1637,8 +1704,8 @@ TEST(MPISquareTest, GradedCovarianceSelfConvergence)
         std::cout << "  GradedCovSelfConv pair (" << l - 1 << "," << l
                   << "): ndofs=" << n_fine
                   << " err_global=" << pr.err_global
-                  << " err_left=" << pr.err_left
-                  << " err_right=" << pr.err_right
+                  << " err_" << region_a_label << "=" << pr.err_left
+                  << " err_" << region_b_label << "=" << pr.err_right
                   << " err_box05=" << pr.err_box05
                   << " wall=" << elapsed << "s"
                   << " (" << elapsed / N << "s/sample)" << std::endl;
@@ -1652,7 +1719,8 @@ TEST(MPISquareTest, GradedCovarianceSelfConvergence)
       std::ofstream ofs(dat_path, std::ios::app);
 
       ofs << "# Monte Carlo covariance self-convergence (N=" << N << ")\n";
-      ofs << "# pair_fine ndofs err_global err_left err_right err_box05\n";
+        ofs << "# pair_fine ndofs err_global err_" << region_a_label
+          << " err_" << region_b_label << " err_box05\n";
       for (const auto &pr : results)
         ofs << pr.fine_level << " " << pr.n_fine << " "
             << pr.err_global << " " << pr.err_left << " "
@@ -1661,7 +1729,8 @@ TEST(MPISquareTest, GradedCovarianceSelfConvergence)
       if (results.size() > 1)
         {
           ofs << "# Rates (dof-aware: alpha = log(e_c/e_f) / log((N_f/N_c)^(1/d)))\n";
-          ofs << "# pair_fine rate_global rate_left rate_right rate_box05\n";
+          ofs << "# pair_fine rate_global rate_" << region_a_label
+              << " rate_" << region_b_label << " rate_box05\n";
           auto dof_rate = [&](double e_c, double e_f, unsigned int N_c,
                               unsigned int N_f) {
             // error ~ h^alpha,  h ~ N^{-1/dim}
@@ -1690,7 +1759,8 @@ TEST(MPISquareTest, GradedCovarianceSelfConvergence)
               std::cout << "  GradedCovRate pair=("
                         << results[i].fine_level - 1 << ","
                         << results[i].fine_level << "): global=" << rg
-                        << " left=" << rl << " right=" << rr
+                    << " " << region_a_label << "=" << rl
+                    << " " << region_b_label << "=" << rr
                         << " box05=" << rb << std::endl;
             }
         }

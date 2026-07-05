@@ -30,6 +30,19 @@ namespace
 
   template <int dim>
   double
+  average_kappa(const std::shared_ptr<TestParameters<dim>> &prm,
+                const Point<dim>                           &px,
+                const Point<dim>                           &py,
+                unsigned int                                user_index_x,
+                unsigned int                                user_index_y)
+  {
+    return (prm->kappa_value(user_index_x, px) +
+            prm->kappa_value(user_index_y, py)) /
+           2.0;
+  }
+
+  template <int dim>
+  double
   kernel_prefactor(const double power, const double kappa)
   {
     return 0.5 * std::pow(2.0, 1. - dim / 2. + power) *
@@ -77,7 +90,7 @@ VariableKernelFD<dim>::kernel_value(const Point<dim> &px,
   const Tensor<1, dim> R = px - py;
   const double power = average_power(prm, px, py, user_index_x, user_index_y);
 
-  const double kappa = prm->constants.kappa;
+  const double kappa = average_kappa(prm, px, py, user_index_x, user_index_y);
   const double coe   = kernel_prefactor<dim>(power, kappa);
 
   return coe * besselk_modified(dim / 2. + power, kappa * R.norm()) /
@@ -110,7 +123,7 @@ DesingularizedVariableKernel<dim>::kernel_value(const Point<dim> &px,
   const Tensor<1, dim> R        = px - py;
   const double         distance = R.norm();
   const double power = average_power(prm, px, py, user_index_x, user_index_y);
-  const double kappa = prm->constants.kappa;
+  const double kappa = average_kappa(prm, px, py, user_index_x, user_index_y);
   const double nu    = dim / 2. + power;
   const double coe   = kernel_prefactor<dim>(power, kappa);
 
