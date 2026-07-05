@@ -519,7 +519,9 @@ MPIVariableOrder<dim>::assemble_system()
                 const double JxW    = fe_values.JxW(q);
                 const double weight = quad_values[quad_count + q];
 
-                const double kappa = prm->constants.kappa;
+                const double kappa =
+                  prm->kappa_value(cell->user_index(),
+                                   fe_values.quadrature_point(q));
                 const double power =
                   prm->fractional_power_value(cell->user_index(),
                                               fe_values.quadrature_point(q));
@@ -1668,8 +1670,11 @@ MPIVariableOrder<dim>::run_covariance()
           }
       }
 
-  // (global_index, x, y, tag) for locally-owned interior DoFs.
-  std::vector<std::array<double, 4>> local_rows;
+  // (global_index, x, y, tag, constrained) for locally-owned interior DoFs.
+  //   constrained = 1 if the DoF is constrained (hanging/boundary), 0 if free.
+  //   A unit e_j RHS at a constrained DoF breaks the fractional CG solve
+  //   (nan at step 1), so the Python pipeline must select only free DoFs.
+  std::vector<std::array<double, 5>> local_rows;
   for (const auto &kv : support_points)
     {
       const auto gi = kv.first;
@@ -1682,8 +1687,11 @@ MPIVariableOrder<dim>::run_covariance()
       if (land == 0 && water == 0)
         continue; // exterior-only DoF
       const double tag = (land >= water) ? 1.0 : 2.0;
+      const double constrained =
+        far_field_constraints.is_constrained(gi) ? 1.0 : 0.0;
       local_rows.push_back(
-        {static_cast<double>(gi), kv.second[0], kv.second[1], tag});
+        {static_cast<double>(gi), kv.second[0], kv.second[1], tag,
+         constrained});
     }
 
   const auto all_rows = Utilities::MPI::gather(mpi_communicator, local_rows, 0);
@@ -1691,11 +1699,12 @@ MPIVariableOrder<dim>::run_covariance()
     {
       std::ofstream out(prm->covariance_parameters.dof_support_points_file);
       out << std::setprecision(12);
-      out << "# global_dof_index x y tag(1=land,2=water)\n";
+      out << "# global_dof_index x y tag(1=land,2=water) constrained(1=constrained)\n";
       for (const auto &chunk : all_rows)
         for (const auto &r : chunk)
           out << static_cast<long long>(r[0]) << ' ' << r[1] << ' ' << r[2]
-              << ' ' << static_cast<int>(r[3]) << '\n';
+              << ' ' << static_cast<int>(r[3]) << ' '
+              << static_cast<int>(r[4]) << '\n';
       pcout << "Wrote DoF support points to "
             << prm->covariance_parameters.dof_support_points_file << std::endl;
     }
@@ -1731,10 +1740,14 @@ MPIVariableOrder<dim>::run_covariance()
   // Now assemble the variable-order operator A(theta) (expensive H-matrix).
   assemble_system();
 
-  // The operator's vmult adds the complement_matrix when the nonlocal
-  // boundary condition is disabled, so assemble it too (as run_disk does).
-  if (prm->triangulation_parameters.nonlocal_boundary_condition == false)
-    assemble_complement();
+  // NOTE: Do NOT call assemble_complement() here. For the covariance path
+  // (unit e_j right-hand sides) assemble_complement() fills complement_matrix
+  // with entries that make the operator's vmult return NaN (|A*rhs|=nan, CG
+  // fails at step 1). The working MA sample path (MPIMaTest.GenerateSamples)
+  // does only make_grid->setup_system->assemble_system->solve and leaves
+  // complement_matrix at zero, which is what we need here.
+  // if (prm->triangulation_parameters.nonlocal_boundary_condition == false)
+  //   assemble_complement();
 
   // ---------------------------------------------------------------------
   // 3. Assemble the interior FE mass matrix M (material_id != 1).
