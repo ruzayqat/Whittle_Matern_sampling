@@ -416,6 +416,24 @@ public:
   }
 
   dealii::Functions::ParsedFunction<dim> kappa;
+  static constexpr unsigned int          max_kappa_user_index = 15;
+  std::string                            kappa_user_index_list = "";
+  std::vector<std::shared_ptr<dealii::Functions::ParsedFunction<dim>>>
+                    kappa_by_user_index;
+  std::vector<bool> has_kappa_for_user_index;
+
+  // Region-dependent range parameter kappa.  If a per-user-index Kappa Function
+  // was configured for `user_index`, return its value at p; otherwise fall back
+  // to the scalar constants.kappa (the historical, spatially constant value).
+  double
+  kappa_value(unsigned int user_index, const dealii::Point<dim> &p) const
+  {
+    if (user_index <= max_kappa_user_index &&
+        has_kappa_for_user_index[user_index])
+      return kappa_by_user_index[user_index]->value(p);
+    return constants.kappa;
+  }
+
   dealii::Functions::ParsedFunction<dim> fractional_power_derivative;
   dealii::Functions::ParsedFunction<dim> coefficient;
   dealii::Functions::ParsedFunction<dim> rhs;

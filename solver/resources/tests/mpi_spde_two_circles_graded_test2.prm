@@ -59,12 +59,12 @@ subsection Coefficient Function
 end
 
 subsection Fractional Order Range Settings
-  set Max order = 0.9
-  set Min order = 0.8
+  set Max order = 0.95
+  set Min order = 0.77
 end
 
 subsection Fractional Power Function
-  set Function expression = sqrt(x^2+y^2)<0.5?0.8:0.9
+  set Function expression = sqrt(x^2+y^2)<0.5?0.77:0.95
   set Variable names      = x,y,t
 end
 
@@ -74,9 +74,9 @@ subsection Right Hand Side Function
 end
 
 subsection Quadrature Settings
-  set Quadrature order for far field = 1
-  set Quadrature order for near field xi = 3
-  set Quadrature order for near field eta = 7
+  set Quadrature order for far field = 4
+  set Quadrature order for near field xi = 5
+  set Quadrature order for near field eta = 6
 end
 
 subsection Triangulation settings
@@ -86,5 +86,5 @@ subsection Triangulation settings
   set Nonlocal boundary condition  = false
   set Domain size                  = 1
   set Use graded mesh              = true
-  set Mesh grading exponent        = 1.7
+  set Mesh grading exponent        = 2.1
 end
