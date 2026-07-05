@@ -25,13 +25,19 @@ import numpy as np
 from mle_inverse import CovarianceOracle
 
 
-def thin_subset(coords, tags, n_obs, seed=0):
-    """Pick n_obs DoFs balanced land/water with greedy spatial thinning."""
+def thin_subset(coords, tags, n_obs, seed=0, free_mask=None):
+    """Pick n_obs DoFs balanced land/water with greedy spatial thinning.
+
+    Only unconstrained DoFs (free_mask True) are eligible: a unit RHS at a
+    constrained (hanging/boundary) DoF breaks the fractional CG solve.
+    """
     rng = np.random.default_rng(seed)
+    if free_mask is None:
+        free_mask = np.ones(len(tags), dtype=bool)
     n_each = {1: n_obs // 2, 2: n_obs - n_obs // 2}
     chosen = []
     for tag, k in n_each.items():
-        idx = np.where(tags == tag)[0]
+        idx = np.where((tags == tag) & free_mask)[0]
         if len(idx) <= k:
             chosen.extend(idx.tolist())
             continue
@@ -62,6 +68,10 @@ def main():
     p.add_argument("--s-water", type=float, default=0.4)
     p.add_argument("--sigma2", type=float, default=1.0,
                    help="Overall variance scale of the synthetic field.")
+    p.add_argument("--sigma-eps", type=float, default=0.0,
+                   help="Std. dev. of i.i.d. measurement noise added to each "
+                        "observation (Bolin's epsilon ~ N(0, sigma_eps^2 I)). "
+                        "0 disables observation noise.")
     p.add_argument("--kappa", type=float, default=1.0)
     p.add_argument("--refinements", type=int, default=0)
     p.add_argument("--mpirun", default=None)
@@ -80,8 +90,16 @@ def main():
     dof_idx = data[:, 0].astype(int)
     coords = data[:, 1:3]
     tags = data[:, 3].astype(int)
+    # Column 4 (if present) flags constrained DoFs: 1 = constrained.
+    if data.shape[1] >= 5:
+        free_mask = data[:, 4].astype(int) == 0
+    else:
+        free_mask = np.ones(len(tags), dtype=bool)
+    n_free = int(free_mask.sum())
+    print(f"{len(tags)} interior DoFs, {n_free} unconstrained (eligible).")
 
-    sel = thin_subset(coords, tags, args.n_obs, seed=args.seed)
+    sel = thin_subset(coords, tags, args.n_obs, seed=args.seed,
+                      free_mask=free_mask)
     obs_dofs = dof_idx[sel]
     obs_coords = coords[sel]
     obs_tags = tags[sel]
@@ -115,13 +133,16 @@ def main():
     L = np.linalg.cholesky(args.sigma2 * Sigma + jitter * np.eye(Sigma.shape[0]))
     Z = rng.standard_normal((args.replicates, Sigma.shape[0]))
     Y = Z @ L.T
+    if args.sigma_eps > 0.0:
+        # i.i.d. measurement noise epsilon ~ N(0, sigma_eps^2 I) (Bolin model).
+        Y += args.sigma_eps * rng.standard_normal(Y.shape)
     Y -= Y.mean(axis=0, keepdims=True)   # enforce empirical mean-zero per DoF
 
     out = os.path.join(args.outdir, "obs_replicates.npy")
     np.save(out, Y)
     print(f"Saved {Y.shape[0]} x {Y.shape[1]} replicates -> {out}")
     print(f"Ground truth: s_land={args.s_land}, s_water={args.s_water}, "
-          f"sigma2={args.sigma2}")
+          f"sigma2={args.sigma2}, sigma_eps={args.sigma_eps}")
 
 
 if __name__ == "__main__":

@@ -46,19 +46,29 @@ def load_dof_points(path):
     idx = data[:, 0].astype(np.int64)
     xy = data[:, 1:3].astype(float)
     uidx = data[:, 3].astype(int)
-    return idx, xy, uidx
+    # Column 4 (if present) is the constrained flag: 1 = constrained DoF.
+    # A unit RHS at a constrained (hanging/boundary) DoF breaks the fractional
+    # CG solve, so such DoFs must not be used as observation stations.
+    if data.shape[1] >= 5:
+        free = data[:, 4].astype(int) == 0
+    else:
+        free = np.ones(len(idx), dtype=bool)
+    return idx, xy, uidx, free
 
 
-def thin_subset(xy, uidx, n_obs, seed=0):
+def thin_subset(xy, uidx, n_obs, seed=0, free=None):
     """
     Pick ~n_obs points, balanced between land (uidx in {1,3}) and water
     ({2,4}), spatially thinned via a coarse grid to avoid clustering.
+    Only unconstrained DoFs (free True) are eligible.
     """
     rng = np.random.default_rng(seed)
+    if free is None:
+        free = np.ones(len(uidx), dtype=bool)
     is_land = np.isin(uidx, [1, 3])
     chosen = []
 
-    for mask in (is_land, ~is_land):
+    for mask in (is_land & free, (~is_land) & free):
         pts = np.where(mask)[0]
         if pts.size == 0:
             continue
@@ -84,9 +94,11 @@ def thin_subset(xy, uidx, n_obs, seed=0):
     return chosen
 
 
-def interp_era5(era5_path, station_xy):
+def interp_era5(era5_path, station_xy, var_name="t2m", hours=None):
     """
-    Bilinearly interpolate every t2m snapshot onto station_xy (lon, lat).
+    Bilinearly interpolate every snapshot of `var_name` onto station_xy
+    (lon, lat). If `hours` is given (list of ints in 0..23), keep only the
+    snapshots whose UTC hour is in that set (e.g. [3,9,15] for 6-hour spacing).
     Returns T of shape (K_time, N_obs).
     """
     try:
@@ -96,13 +108,23 @@ def interp_era5(era5_path, station_xy):
     from scipy.interpolate import RegularGridInterpolator
 
     ds = xr.open_dataset(era5_path)
-    # Variable name is 't2m'; coordinate names vary ('latitude'/'longitude'
-    # or 'lat'/'lon'); time may be 'time' or 'valid_time'.
-    var = ds["t2m"] if "t2m" in ds else ds[list(ds.data_vars)[0]]
+    # Coordinate names vary ('latitude'/'longitude' or 'lat'/'lon');
+    # time may be 'time' or 'valid_time'.
+    if var_name not in ds:
+        sys.exit(f"ERROR: variable '{var_name}' not in {era5_path}; "
+                 f"available: {list(ds.data_vars)}")
+    var = ds[var_name]
     lat_name = "latitude" if "latitude" in var.coords else "lat"
     lon_name = "longitude" if "longitude" in var.coords else "lon"
     time_name = "valid_time" if "valid_time" in var.dims else (
         "time" if "time" in var.dims else var.dims[0])
+
+    if hours is not None:
+        tvals = ds[time_name].values
+        keep = np.isin(tvals.astype("datetime64[h]").astype(int) % 24, hours)
+        var = var.isel({time_name: np.where(keep)[0]})
+        print(f"  time subsampling to UTC hours {sorted(hours)}: "
+              f"{keep.sum()} of {keep.size} snapshots kept")
 
     lats = ds[lat_name].values.astype(float)
     lons = ds[lon_name].values.astype(float)
@@ -133,27 +155,41 @@ def main():
     p.add_argument("--dof-points", required=True,
                    help="dof_support_points.txt from the solver.")
     p.add_argument("--era5", required=True, help="ERA5 NetCDF file.")
+    p.add_argument("--var", default="t2m",
+                   help="Variable to extract: t2m (2m temp), skt (skin temp), "
+                        "sst (sea surface temp, water only), tcrw, tp. "
+                        "Default t2m.")
     p.add_argument("--n-obs", type=int, default=120,
                    help="Approx number of observation stations (default 120).")
     p.add_argument("--remove-spatial-mean", action="store_true",
                    help="Also subtract per-snapshot spatial mean.")
+    p.add_argument("--hours", type=int, nargs="+", default=None,
+                   help="Keep only snapshots at these UTC hours, e.g. "
+                        "--hours 3 9 15 for 6-hour spacing (reduces temporal "
+                        "autocorrelation). Default: keep all.")
     p.add_argument("--outdir", default=".", help="Output directory.")
     p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
 
-    idx, xy, uidx = load_dof_points(args.dof_points)
+    idx, xy, uidx, free = load_dof_points(args.dof_points)
     print(f"Loaded {len(idx)} interior DoFs "
-          f"(land={np.isin(uidx, [1,3]).sum()}, water={np.isin(uidx,[2,4]).sum()})")
+          f"(land={np.isin(uidx, [1,3]).sum()}, water={np.isin(uidx,[2,4]).sum()}; "
+          f"{int(free.sum())} unconstrained)")
 
-    sel = thin_subset(xy, uidx, args.n_obs, seed=args.seed)
+    sel = thin_subset(xy, uidx, args.n_obs, seed=args.seed, free=free)
     obs_idx = idx[sel]
     obs_xy = xy[sel]
     obs_uidx = uidx[sel]
     print(f"Selected {len(sel)} stations "
           f"(land={np.isin(obs_uidx,[1,3]).sum()}, water={np.isin(obs_uidx,[2,4]).sum()})")
 
-    T = interp_era5(args.era5, obs_xy)          # (K, N_obs)
-    print(f"Interpolated ERA5: {T.shape[0]} snapshots x {T.shape[1]} stations")
+    T = interp_era5(args.era5, obs_xy, var_name=args.var, hours=args.hours)
+    print(f"Interpolated ERA5 '{args.var}': "
+          f"{T.shape[0]} snapshots x {T.shape[1]} stations")
+    if not np.all(np.isfinite(T)):
+        nbad = int((~np.isfinite(T)).any(axis=0).sum())
+        print(f"  WARNING: {nbad} stations have non-finite values for "
+              f"'{args.var}' (e.g. sst is undefined over land).")
 
     # De-trend: remove per-location temporal mean (mean-zero in time).
     Y = T - T.mean(axis=0, keepdims=True)

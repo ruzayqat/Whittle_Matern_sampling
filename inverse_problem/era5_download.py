@@ -10,10 +10,15 @@ time snapshots are treated as approximately independent replicates for the MLE.
 Requirements
 ------------
     pip install cdsapi
-    A CDS API key in ~/.cdsapirc, e.g.:
+    A CDS personal access token in ~/.cdsapirc, e.g.:
         url: https://cds.climate.copernicus.eu/api
-        key: <UID>:<API-KEY>
-    (Register at https://cds.climate.copernicus.eu and accept the ERA5 licence.)
+        key: <your-personal-access-token>
+    Set up steps:
+      1. Register / log in at https://cds.climate.copernicus.eu
+      2. Accept the "ERA5 hourly data on single levels" licence (Datasets ->
+         the dataset page -> "Download data" tab -> accept terms).
+      3. Copy your Personal Access Token from your CDS profile page and put it,
+         with the url above, into ~/.cdsapirc.
 
 Usage
 -----
@@ -28,10 +33,13 @@ The geographic box is taken from the MA exterior mesh bounding box
 import argparse
 import sys
 
-# Exterior bounding box of the MA mesh (from generate_ma_mesh.py output):
-#   Exterior box: [-72.15, -69.29] x [40.85, 43.54]
+# Download box must COVER the fixed MA mesh exterior box
+#   (lon in [-72.15, -69.29], lat in [40.85, 43.54]; see generate_ma_mesh.py).
+# We add a little margin to the north and south and extend east over the
+# Atlantic (ocean side); the extra east water is not sampled by mesh DoFs,
+# but keeps the box honest and avoids any edge extrapolation.
 # ERA5 "area" is [North, West, South, East].
-MA_AREA = [43.54, -72.15, 40.85, -69.29]
+MA_AREA = [43.75, -72.20, 40.60, -68.50]
 
 
 def build_request(years, months, days, times):
@@ -61,8 +69,9 @@ def main():
                    default=list(range(1, 32)),
                    help="Days 1-31 (default: all).")
     p.add_argument("--times", type=str, nargs="+",
-                   default=["00:00", "06:00", "12:00", "18:00"],
-                   help="UTC times per day (default: 4x/day).")
+                   default=["03:00", "06:00", "09:00",
+                            "12:00", "15:00", "18:00"],
+                   help="UTC times per day (default: 6x/day, every 3 h).")
     p.add_argument("--out", type=str, default="era5_ma_t2m.nc",
                    help="Output NetCDF file (default: era5_ma_t2m.nc).")
     args = p.parse_args()
