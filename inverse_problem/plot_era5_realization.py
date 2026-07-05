@@ -1,76 +1,110 @@
 #!/usr/bin/env python3
-"""Plot a single ERA5 skin-temperature (skt) realization over the MA domain.
+"""Plot ERA5 skin-temperature (skt) realizations on the MA finite-element mesh.
 
-Renders one snapshot of the ERA5 `skt` field (converted to degrees Celsius)
-on the native 0.25-degree grid, with the finite-element mesh footprint
-(land/water nodes) overlaid to show the domain geography.
+Two snapshots (a summer and a winter afternoon) are interpolated bilinearly
+from the native ERA5 grid onto the mesh vertices and rendered with tripcolor
+so that the triangular cells are visible and the land/water temperature
+contrast is clear (water cooler than land in summer, warmer in winter).
 """
 import argparse
 import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.tri import Triangulation
 import xarray as xr
+from scipy.interpolate import RegularGridInterpolator
+
+
+def read_vtk_tri(path):
+    """Parse an ASCII VTK UNSTRUCTURED_GRID of triangles.
+
+    Returns (points[N,2], triangles[M,3]).
+    """
+    with open(path) as f:
+        lines = f.read().split("\n")
+    i = 0
+    pts = tris = None
+    while i < len(lines):
+        tok = lines[i].split()
+        if tok and tok[0] == "POINTS":
+            n = int(tok[1])
+            vals = []
+            i += 1
+            while len(vals) < 3 * n:
+                vals += lines[i].split()
+                i += 1
+            pts = np.array(vals, float).reshape(n, 3)[:, :2]
+            continue
+        if tok and tok[0] == "CELLS":
+            m = int(tok[1])
+            conn = []
+            i += 1
+            while len(conn) < m and i < len(lines):
+                row = lines[i].split()
+                if row:
+                    conn.append([int(x) for x in row[1:4]])
+                i += 1
+            tris = np.array(conn, int)
+            continue
+        i += 1
+    return pts, tris
+
+
+def snapshot_on_mesh(ds, var, verts, k):
+    """Bilinearly interpolate snapshot k of `var` onto mesh vertices (deg C)."""
+    lat = ds["latitude"].values.astype(float)
+    lon = ds["longitude"].values.astype(float)
+    arr = ds[var].isel(valid_time=k).values.astype(float)
+    if lat[0] > lat[-1]:
+        lat = lat[::-1]
+        arr = arr[::-1, :]
+    if lon[0] > lon[-1]:
+        lon = lon[::-1]
+        arr = arr[:, ::-1]
+    f = RegularGridInterpolator((lat, lon), arr, bounds_error=False,
+                                fill_value=None)
+    return f(verts[:, ::-1]) - 273.15  # (lat,lon) query; K -> C
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--era5", default="era5_data/era5_ma_instant_2023.nc")
-    p.add_argument("--dof-points", default="era5_data/dof_support_points.txt")
+    p.add_argument("--mesh",
+                   default="../solver/resources/gmsh/ma_domain.vtk")
     p.add_argument("--var", default="skt")
-    p.add_argument("--time-index", type=int, default=0,
-                   help="Snapshot index to plot (default 0 = first).")
-    p.add_argument("--out", default=None,
+    p.add_argument("--summer-index", type=int, default=1120,
+                   help="Snapshot index for the summer panel.")
+    p.add_argument("--winter-index", type=int, default=2044,
+                   help="Snapshot index for the winter panel.")
+    p.add_argument("--out", default="era5_skt_realization",
                    help="Output path (.png and .pdf written).")
     args = p.parse_args()
 
+    pts, tris = read_vtk_tri(args.mesh)
+    triang = Triangulation(pts[:, 0], pts[:, 1], tris)
+
     ds = xr.open_dataset(args.era5)
-    var = ds[args.var]
-    lat = ds["latitude"].values.astype(float)
-    lon = ds["longitude"].values.astype(float)
     tvals = ds["valid_time"].values
-    k = args.time_index
-    field_C = var.isel(valid_time=k).values.astype(float) - 273.15  # K -> C
-    tstr = np.datetime_as_string(tvals[k], unit="h").replace("T", " ") + " UTC"
 
-    # cell edges for pcolormesh (grid is regular)
-    def edges(a):
-        a = np.asarray(a, float)
-        d = np.diff(a)
-        return np.concatenate([[a[0] - d[0] / 2],
-                               a[:-1] + d / 2,
-                               [a[-1] + d[-1] / 2]])
-    lon_e, lat_e = edges(lon), edges(lat)
-
-    fig, ax = plt.subplots(figsize=(7.0, 6.0))
-    pc = ax.pcolormesh(lon_e, lat_e, field_C, cmap="RdYlBu_r", shading="auto")
-    cb = fig.colorbar(pc, ax=ax, shrink=0.85, pad=0.02)
-    cb.set_label(r"skin temperature $[^\circ\mathrm{C}]$")
-
-    # overlay mesh-domain footprint (land/water nodes) if available
-    try:
-        d = np.loadtxt(args.dof_points)
-        x, y, tag = d[:, 1], d[:, 2], d[:, 3].astype(int)
-        land, water = tag == 1, tag == 2
-        ax.scatter(x[land], y[land], s=3, c="0.15", marker=".",
-                   alpha=0.35, linewidths=0, label="land nodes")
-        ax.scatter(x[water], y[water], s=3, c="navy", marker=".",
-                   alpha=0.35, linewidths=0, label="water nodes")
-        ax.legend(loc="upper right", framealpha=0.9, markerscale=4,
-                  fontsize=9)
-    except OSError:
-        pass
-
-    ax.set_xlabel("longitude [deg]")
-    ax.set_ylabel("latitude [deg]")
-    ax.set_title(f"ERA5 {args.var} snapshot: {tstr}")
-    ax.set_aspect("equal", adjustable="box")
+    fig, axes = plt.subplots(1, 2, figsize=(11.5, 5.2))
+    for ax, k in zip(axes, (args.summer_index, args.winter_index)):
+        z = snapshot_on_mesh(ds, args.var, pts, k)
+        tc = ax.tripcolor(triang, z, cmap="RdYlBu_r", shading="gouraud")
+        # overlay the triangular cells as thin edges
+        ax.triplot(triang, color="k", linewidth=0.12, alpha=0.35)
+        cb = fig.colorbar(tc, ax=ax, shrink=0.85, pad=0.02)
+        cb.set_label(r"skin temperature $[^\circ\mathrm{C}]$")
+        tstr = np.datetime_as_string(tvals[k], unit="h").replace("T", " ") + " UTC"
+        ax.set_title(tstr)
+        ax.set_xlabel("longitude [deg]")
+        ax.set_ylabel("latitude [deg]")
+        ax.set_aspect("equal", adjustable="box")
     fig.tight_layout()
 
-    out = args.out or f"era5_{args.var}_realization"
     for ext in (".png", ".pdf"):
-        fig.savefig(out + ext, dpi=200, bbox_inches="tight")
-        print("wrote", out + ext)
+        fig.savefig(args.out + ext, dpi=200, bbox_inches="tight")
+        print("wrote", args.out + ext)
     ds.close()
 
 
