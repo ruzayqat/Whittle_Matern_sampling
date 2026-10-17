@@ -424,11 +424,32 @@ namespace dealii
                                         const double       varsigma,
                                         const unsigned int n_refinements)
     {
+      // GRADED_DISK_MESH_DIR: use a pre-generated mesh for this level instead of Gmsh,
+      // <dir>/level_<n>.msh (e.g. the nested bisection hierarchy written by
+      // resources/gmsh/nested_graded_disk.py).
+      if (const char *mesh_dir = std::getenv("GRADED_DISK_MESH_DIR"))
+        {
+          const std::string src = std::string(mesh_dir) + "/level_" +
+                                  std::to_string(n_refinements) + ".msh";
+          std::ifstream in(src, std::ios::binary);
+          AssertThrow(in, ExcMessage("cannot open pre-generated mesh " + src));
+          std::ofstream out("graded_disk.msh", std::ios::binary);
+          out << in.rdbuf();
+          return;
+        }
       const double R2     = domain_size; // outer disk radius = diam(D)/2
       const double R      = R2 + 1.0;    // square half-width (truncation buffer)
-      const double h_base = 2.0 * R / 8.0;
+      // GRADED_DISK_H_FACTOR (default 1) scales every mesh size by a constant, which
+      // regenerates the meshes differently without changing the refinement ratios.
+      const char  *env_factor = std::getenv("GRADED_DISK_H_FACTOR");
+      const double h_base     = (env_factor ? std::atof(env_factor) : 1.0) * 2.0 * R / 8.0;
+      // GRADED_DISK_LEVEL_SCALE (default 1): bulk size h_base / 2^(scale * level);
+      // scale = 0.5 refines by sqrt(2) per level (used when varsigma > 2 makes the
+      // DoF count grow faster than h^-2).
+      const char  *env_scale   = std::getenv("GRADED_DISK_LEVEL_SCALE");
+      const double level_scale = env_scale ? std::atof(env_scale) : 1.0;
       const double h_bulk =
-        h_base / std::pow(2.0, static_cast<double>(n_refinements));
+        h_base / std::pow(2.0, level_scale * static_cast<double>(n_refinements));
       // Boundary element size from the paper's grading law: h_bound ~ h^varsigma.
       const double h_bound = std::pow(h_bulk, varsigma) *
                              std::pow(2.0 * R2, 1.0 - varsigma);
@@ -436,51 +457,41 @@ namespace dealii
 
       gmsh::initialize();
       gmsh::model::add("graded_disk");
-
-      gmsh::model::geo::addPoint(-R, -R, 0, h_bulk, 1);
-      gmsh::model::geo::addPoint( R, -R, 0, h_bulk, 2);
-      gmsh::model::geo::addPoint( R,  R, 0, h_bulk, 3);
-      gmsh::model::geo::addPoint(-R,  R, 0, h_bulk, 4);
-
-      gmsh::model::geo::addLine(1, 2, 1);
-      gmsh::model::geo::addLine(2, 3, 2);
-      gmsh::model::geo::addLine(3, 4, 3);
-      gmsh::model::geo::addLine(4, 1, 4);
-
-      gmsh::model::geo::addCurveLoop({1, 2, 3, 4}, 1);
-      gmsh::model::geo::addPlaneSurface({1}, 1);
-      gmsh::model::geo::synchronize();
-
-      // Two-field Min approach (mirrors generate_gmsh_graded_square):
-      //   Field 1: grading toward the circle r = R2 on the disk interior,
-      //            plus a huge penalty outside the disk (r > R2).
-      //   Field 2: constant h_bulk everywhere.
-      //   Field 3 = Min(Field 1, Field 2):
-      //     interior (r <= R2): Min(graded, h_bulk) = graded
-      //     exterior (r >  R2): Min(~1e6,  h_bulk) = h_bulk
+      // Geometry (OpenCASCADE): the square [-R,R]^2 fragmented by
+      //   - the circle r = R2 (boundary of cD), so that every level resolves the
+      //     same boundary up to O(h^2) and cells are never cut by it;
+      //   - the circle r = R2/2 and the line x = 0, which are the smoothness
+      //     interfaces of the two-circle tests, so no cell straddles a jump in s.
+      // Mesh size: graded toward r = R2 from BOTH sides with the paper's law
+      //   h_T ~ h_bound + (h_bulk - h_bound) * (|r - R2| / R2)^(1 - 1/varsigma).
+      {
+        const int sq  = gmsh::model::occ::addRectangle(-R, -R, 0.0, 2.0 * R, 2.0 * R);
+        const int d1  = gmsh::model::occ::addDisk(0.0, 0.0, 0.0, R2, R2);
+        const int d2  = gmsh::model::occ::addDisk(0.0, 0.0, 0.0, 0.5 * R2, 0.5 * R2);
+        const int p1  = gmsh::model::occ::addPoint(0.0, -R, 0.0);
+        const int p2  = gmsh::model::occ::addPoint(0.0, R, 0.0);
+        const int ln  = gmsh::model::occ::addLine(p1, p2);
+        std::vector<std::pair<int, int>>              out;
+        std::vector<std::vector<std::pair<int, int>>> out_map;
+        gmsh::model::occ::fragment({{2, sq}}, {{2, d1}, {2, d2}, {1, ln}}, out, out_map);
+        gmsh::model::occ::synchronize();
+        std::vector<std::pair<int, int>> surfaces;
+        gmsh::model::getEntities(surfaces, 2);
+        std::vector<int> surface_tags;
+        for (const auto &st : surfaces)
+          surface_tags.push_back(st.second);
+        // a physical group of all surfaces: only triangles are written
+        gmsh::model::addPhysicalGroup(2, surface_tags, 1);
+      }
       const std::string rr = "Sqrt(x*x + y*y)";
-
-      // distance to dD from inside the disk, normalised by R2, capped to [0,1]
       const std::string dist_norm =
-        "(Max(0, " + std::to_string(R2) + " - " + rr + ") / " +
-        std::to_string(R2) + ")";
-
+        "Min(1, Abs(" + rr + " - " + std::to_string(R2) + ") / " + std::to_string(R2) + ")";
       gmsh::model::mesh::field::add("MathEval", 1);
-      const std::string grad_expr =
-        std::to_string(h_bound) + " + (" +
-        std::to_string(h_bulk) + " - " + std::to_string(h_bound) + ") * " +
-        dist_norm + "^(" + std::to_string(exponent) + ")";
-      const std::string penalty =
-        " + 1000000*Max(0, " + rr + " - " + std::to_string(R2) + ")";
-      gmsh::model::mesh::field::setString(1, "F", grad_expr + penalty);
-
-      gmsh::model::mesh::field::add("MathEval", 2);
-      gmsh::model::mesh::field::setString(2, "F", std::to_string(h_bulk));
-
-      gmsh::model::mesh::field::add("Min", 3);
-      gmsh::model::mesh::field::setNumbers(3, "FieldsList", {1, 2});
-      gmsh::model::mesh::field::setAsBackgroundMesh(3);
-
+      gmsh::model::mesh::field::setString(
+        1, "F",
+        std::to_string(h_bound) + " + (" + std::to_string(h_bulk) + " - " +
+          std::to_string(h_bound) + ") * " + dist_norm + "^(" + std::to_string(exponent) + ")");
+      gmsh::model::mesh::field::setAsBackgroundMesh(1);
       gmsh::option::setNumber("Mesh.Algorithm", 6);
       gmsh::option::setNumber("Mesh.MeshSizeMin", h_bound);
       gmsh::option::setNumber("Mesh.MeshSizeMax", h_bulk);
@@ -488,9 +499,6 @@ namespace dealii
       gmsh::option::setNumber("Mesh.MeshSizeFromPoints", 0);
       gmsh::option::setNumber("Mesh.MeshSizeFromCurvature", 0);
       gmsh::option::setNumber("Mesh.Optimize", 1);
-      gmsh::option::setNumber("Mesh.OptimizeNetgen", 1);
-
-      gmsh::model::geo::synchronize();
       gmsh::model::mesh::generate(2);
       gmsh::write("graded_disk.msh");
       gmsh::finalize();

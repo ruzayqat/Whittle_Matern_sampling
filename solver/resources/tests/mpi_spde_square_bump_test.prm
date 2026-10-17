@@ -1,0 +1,76 @@
+# Square test with interior/exterior geometry from Domain type = cube:
+# interior  [-D, D]^2, exterior [-(D+1), D+1]^2
+# Here D=1 => interior [-1,1]^2 and exterior [-2,2]^2.
+# s_min = 0.6, s_max = 0.9
+
+set deal.II verbose level = 0
+
+subsection CG Solver Settings
+  set Absolute tolerance = 1e-10
+  set Max iterations     = 10000
+  set Relevant tolerance = 0.0001
+  set Solver type        = cg
+  set Precondition type  = identity
+  set Print iterations   = false
+end
+
+subsection Constants
+  set kappa = 0.7
+  set tau   = 1
+end
+
+subsection Multigrid Settings
+  set Min level                         = 3
+  set Max level                         = 4
+  set Coarse solver absolute tolerance  = 1e-13
+  set Coarse solver maximum iteration   = 10000
+  set Coarse solver relative tolerance  = 0.0001
+  set Coarse solver type                = cg
+  set Multigrid smoother parameter      = 1.0
+  set Multigrid smoother n steps        = 15
+  set Multigrid cycle type              = v_cycle
+end
+
+subsection Diffusion Function
+  set Function expression = 1.0
+  set Variable names      = x,y,t
+end
+
+subsection Coefficient Function
+  set Function expression = 1
+  set Variable names      = x,y,t
+end
+
+subsection Fractional Order Range Settings
+  set Max order = 0.9
+  set Min order = 0.6
+end
+
+subsection Fractional Power Function
+  # Optimized square-supported separable bump on full exterior [-R,R]^2:
+  # s(x,y) = s_low + amp*(exp(-is2*x^2)-cR)*(exp(-is2*y^2)-cR) in the square,
+  #          s_low outside.
+  # Constants are precomputed to avoid repeated exp/division in hot paths.
+  set Function constants  = s_low=0.6, R=2.0, is2=2.77777777777778, cR=1.49453385247814e-05, amp=0.300008967606385
+  set Function expression = if(abs(x)<=R && abs(y)<=R, s_low + amp*(exp(-is2*x*x)-cR)*(exp(-is2*y*y)-cR), s_low)
+  set Variable names      = x,y,t
+end
+
+subsection Right Hand Side Function
+  set Function expression = if(sqrt(x^2+y^2)<1.0,1.,0)
+  set Variable names      = x,y,t
+end
+
+subsection Quadrature Settings
+  set Quadrature order for far field = 1
+  set Quadrature order for near field xi = 3
+  set Quadrature order for near field eta = 7
+end
+
+subsection Triangulation settings
+  set Boundary mapping degree      = 1
+  set Number of global refinements = 2
+  set Domain type                  = cube
+  set Nonlocal boundary condition  = false
+  set Domain size                  = 1
+end

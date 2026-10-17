@@ -26,6 +26,8 @@
 #include <deal.II/lac/solver_minres.h>
 #include <deal.II/lac/sparsity_tools.h>
 #include <deal.II/lac/trilinos_vector.h>
+#include <deal.II/base/tensor.h>
+#include <deal.II/base/mpi_remote_point_evaluation.h>
 #include <deal.II/lac/vector.h>
 
 #include <deal.II/multigrid/mg_coarse.h>
@@ -300,13 +302,20 @@ MPIVariableOrder<dim>::setup_system()
                                            0,
                                            Functions::ZeroFunction<dim>(),
                                            far_field_constraints);
+  // Exterior (material_id == 1) DoFs are constrained to zero.  Visit ghost
+  // cells as well as locally owned ones: a DoF on the interior/exterior
+  // interface may belong to an exterior cell owned by another rank, and
+  // constraints must be identical on every rank that sees the DoF.  With many
+  // ranks and few cells per rank this otherwise yields rank-dependent
+  // constraints (wrong transfers and assembly near the interface).
   for (auto cell : dof_handler.active_cell_iterators())
-    if (cell->is_locally_owned() && cell->material_id() == 1)
+    if (!cell->is_artificial() && cell->material_id() == 1)
       {
         std::vector<types::global_dof_index> dof_indices(fe.dofs_per_cell);
         cell->get_dof_indices(dof_indices);
         for (auto ind : dof_indices)
-          if (!far_field_constraints.is_constrained(ind))
+          if (locally_relevant_dofs.is_element(ind) &&
+              !far_field_constraints.is_constrained(ind))
             {
               far_field_constraints.add_line(ind);
               far_field_constraints.set_inhomogeneity(ind, 0);
@@ -1064,7 +1073,16 @@ MPIVariableOrder<dim>::mpi_compute_density_values()
     pcout << " " << kdtree.getLevelSize(level);
   pcout << std::endl;
 
+  // The density is sum_j K(x_i, x_j) w_j over the quadrature points x_j that
+  // are not in cells attached to the cell of x_i (those pairs belong to the
+  // Duffy near field). The admissible blocks of the H-matrix interpolate the
+  // plain kernel and cannot exclude attached pairs, so excluding them only in
+  // the dense blocks made the density depend on the cluster tree. Instead the
+  // H-matrix computes the full sum and the attached pairs are subtracted
+  // exactly below. DENSITY_LEGACY=1 restores the old behaviour.
+  const bool legacy_density = std::getenv("DENSITY_LEGACY") != nullptr;
   VariableQuadFD<dim>        generator(prm);
+  generator.set_exclude_attached_cells(legacy_density);
   H2OpusBoxEdgeAdmissibility admissibility(prm->fmm_parameters.eta);
 
   DistributedHMatrix        quadhmatrix(n_points);
@@ -1157,12 +1175,147 @@ MPIVariableOrder<dim>::mpi_compute_density_values()
   const auto  &local_index_map = quadhmatrix.basis_tree.basis_branch.index_map;
   unsigned int nl              = local_index_map.size();
 
+  // DENSITY_EXCLUDE_BUFFER=1: quadrature points of buffer cells (material 1) carry no
+  // weight in the density, since the complement matrix already integrates the kernel
+  // analytically over everything outside the disk (diagnostic switch).
+  const bool        exclude_buffer = std::getenv("DENSITY_EXCLUDE_BUFFER") != nullptr;
+  std::vector<char> buffer_cell(serial_triangulation.n_active_cells(), 0);
+  {
+    unsigned int c = 0, n_buffer = 0;
+    for (const auto &cell : serial_triangulation.active_cell_iterators())
+      {
+        buffer_cell[c] = (cell->material_id() == 1);
+        n_buffer += buffer_cell[c];
+        ++c;
+      }
+    pcout << "   density: buffer cells " << (exclude_buffer ? "excluded" : "included")
+          << " (" << n_buffer << " of " << c << " serial cells)" << std::endl;
+  }
   thrust::host_vector<H2Opus_Real> x(nl), y(nl, 0);
   for (size_t i = 0; i < nl; i++)
-    x[i] = point_cloud.get_quadrature_weight(local_index_map[i]);
+    x[i] = (exclude_buffer &&
+            buffer_cell[local_index_map[i] / quadrature_formula.size()]) ?
+             0.0 :
+             point_cloud.get_quadrature_weight(local_index_map[i]);
 
   distributed_hgemv(
     1.0, quadhmatrix, vec_ptr(x), nl, 0.0, vec_ptr(y), nl, 1, handle);
+
+  {
+    const unsigned int q_size  = quadrature_formula.size();
+    const unsigned int n_cells = serial_triangulation.n_active_cells();
+    // cells in the order of the shared quadrature-point array
+    std::vector<std::vector<unsigned int>> vertex_to_cells(
+      serial_triangulation.n_vertices());
+    std::vector<std::vector<unsigned int>> cell_vertices(n_cells);
+    std::vector<unsigned int>              cell_user_index(n_cells);
+    {
+      unsigned int c = 0;
+      for (const auto &cell : serial_triangulation.active_cell_iterators())
+        {
+          for (const auto v : cell->vertex_indices())
+            {
+              vertex_to_cells[cell->vertex_index(v)].push_back(c);
+              cell_vertices[c].push_back(cell->vertex_index(v));
+            }
+          cell_user_index[c] = cell->user_index();
+          ++c;
+        }
+    }
+    std::vector<std::vector<unsigned int>> attached(n_cells);
+    const auto attached_cells =
+      [&](const unsigned int c) -> const std::vector<unsigned int> & {
+      auto &a = attached[c];
+      if (a.empty())
+        {
+          for (const auto v : cell_vertices[c])
+            a.insert(a.end(),
+                     vertex_to_cells[v].begin(),
+                     vertex_to_cells[v].end());
+          std::sort(a.begin(), a.end());
+          a.erase(std::unique(a.begin(), a.end()), a.end());
+        }
+      return a;
+    };
+    const auto point_of = [&](const unsigned int g) {
+      Point<dim> p;
+      for (unsigned int d = 0; d < dim; ++d)
+        p[d] = quad_points_and_weights[g * (dim + 1) + d];
+      return p;
+    };
+    const auto weight_of = [&](const unsigned int g) {
+      return (exclude_buffer && buffer_cell[g / q_size]) ?
+               0.0 :
+               quad_points_and_weights[g * (dim + 1) + dim];
+    };
+    VariableKernelFD<dim> kernel(prm);
+    const auto            kernel_at = [&](const unsigned int g,
+                                const Point<dim>  &px,
+                                const unsigned int j) {
+      const Point<dim> py = point_of(j);
+      return px.distance(py) == 0 ?
+               0. :
+               kernel.kernel_value(px,
+                                   py,
+                                   cell_user_index[g / q_size],
+                                   cell_user_index[j / q_size]);
+    };
+
+    if (!legacy_density)
+      for (unsigned int i = 0; i < nl; ++i)
+        {
+          const unsigned int g    = local_index_map[i];
+          const Point<dim>   px   = point_of(g);
+          double             near = 0;
+          for (const unsigned int c2 : attached_cells(g / q_size))
+            for (unsigned int q2 = 0; q2 < q_size; ++q2)
+              {
+                const unsigned int j = c2 * q_size + q2;
+                if (j != g)
+                  near += kernel_at(g, px, j) * weight_of(j);
+              }
+          y[i] -= near;
+        }
+    pcout << "   density: attached-cell pairs "
+          << (legacy_density ? "excluded in dense blocks only (legacy)" :
+                               "removed exactly")
+          << std::endl;
+
+    // DENSITY_DIRECT_CHECK=<max points>: compare with the direct O(N^2) sum
+    // on a sample of points when the cloud has at most that many points.
+    const char *check = std::getenv("DENSITY_DIRECT_CHECK");
+    if (check != nullptr && n_quad_points <= std::strtoul(check, nullptr, 10))
+      {
+        std::vector<char> is_attached(n_cells, 0);
+        const unsigned int stride  = std::max(1u, nl / 400);
+        double             max_rel = 0, sum_rel = 0, count = 0;
+        for (unsigned int i = 0; i < nl; i += stride)
+          {
+            const unsigned int g = local_index_map[i];
+            for (const unsigned int c2 : attached_cells(g / q_size))
+              is_attached[c2] = 1;
+            const Point<dim> px     = point_of(g);
+            double           direct = 0;
+            for (unsigned int j = 0; j < n_quad_points; ++j)
+              if (!is_attached[j / q_size])
+                direct += kernel_at(g, px, j) * weight_of(j);
+            for (const unsigned int c2 : attached_cells(g / q_size))
+              is_attached[c2] = 0;
+            const double rel = std::abs(y[i] - direct) / std::abs(direct);
+            max_rel          = std::max(max_rel, rel);
+            sum_rel += rel;
+            count += 1;
+          }
+        max_rel = Utilities::MPI::max(max_rel, mpi_communicator);
+        sum_rel = Utilities::MPI::sum(sum_rel, mpi_communicator);
+        count   = Utilities::MPI::sum(count, mpi_communicator);
+        pcout << "   DENSITY DIRECT CHECK ("
+              << (legacy_density ? "legacy" : "fixed") << "): " << count
+              << " sampled points of " << n_quad_points
+              << ", relative error max " << max_rel << " mean "
+              << sum_rel / count << std::endl;
+      }
+  }
 
   std::vector<double> quad_values(quadrature_formula.size() *
                                   triangulation.n_locally_owned_active_cells());
@@ -1803,177 +1956,227 @@ void
 MGSimplexNestedTransfer<dim>::build(
   MGLevelObject<MPIVariableOrder<dim>> &mg_problem)
 {
-  const unsigned int n_levels  = mg_problem.n_levels();
-  min_level                    = mg_problem.min_level();
-  const unsigned int max_level = mg_problem.max_level();
+  // The level triangulations are built and partitioned independently, so the
+  // parent of a locally owned fine cell may live on another rank.  deal.II's
+  // global-coarsening transfer handles this with its own communication, so
+  // the transfer is correct for any number of MPI ranks and any level count.
+  min_level = mg_problem.min_level();
+  max_level = mg_problem.max_level();
+  const unsigned int n_levels = mg_problem.n_levels();
 
-  unsigned int dofs_per_cell =
-    mg_problem[min_level].get_dof_handler().get_fe().dofs_per_cell;
-
-  level_owned_dofs.resize(min_level, max_level);
-  sparsity_pattern.resize(min_level, max_level);
-  sparsity_pattern_transpose.resize(min_level, max_level);
-  prolongation_matrices.resize(n_levels - 1);
-  restriction_matrices.resize(n_levels - 1);
   constraints.resize(n_levels);
+  gc_owned.resize(n_levels);
+  gc_relevant.resize(n_levels);
+  level_owned_dofs.resize(min_level, max_level); // used by copy_to_mg()
   for (unsigned int level = min_level; level <= max_level; ++level)
     {
+      level_owned_dofs[level] = mg_problem[level].get_locally_owned_dofs();
       constraints[level - min_level] =
         std::make_shared<AffineConstraints<double>>(
           mg_problem[level].get_locally_relevant_dofs());
       constraints[level - min_level]->copy_from(
         mg_problem[level].get_constraints());
+      gc_owned[level - min_level]    = mg_problem[level].get_locally_owned_dofs();
+      gc_relevant[level - min_level] = mg_problem[level].get_locally_relevant_dofs();
     }
+  gc_comm = mg_problem[min_level].get_mpi_communicator();
 
-  auto mpi_communicator = mg_problem[min_level].get_mpi_communicator();
-  for (unsigned int level = min_level; level <= max_level; ++level)
-    level_owned_dofs[level] = mg_problem[level].get_locally_owned_dofs();
-
-  for (unsigned int level = min_level; level <= max_level - 1; ++level)
+  gc_transfers.resize(n_levels - 1);
+  gc_nested.assign(n_levels - 1, false);
+  prolongation_matrices.assign(n_levels - 1, nullptr);
+  restriction_matrices.clear();
+  gc_mappings.resize(2 * (n_levels - 1));
+  for (unsigned int level = min_level; level < max_level; ++level)
     {
-      const auto        &coarse_dh = mg_problem[level].get_dof_handler();
-      const auto        &refine_dh = mg_problem[level + 1].get_dof_handler();
-      const unsigned int m         = refine_dh.n_dofs();
-      const unsigned int n         = coarse_dh.n_dofs();
+      auto       &fine_op   = mg_problem[level + 1];
+      auto       &coarse_op = mg_problem[level];
+      const auto &fine_tria = fine_op.get_dof_handler().get_triangulation();
+      const auto &coarse_tria =
+        coarse_op.get_dof_handler().get_triangulation();
 
-      const auto &owned_dofs = mg_problem[level + 1].get_locally_owned_dofs();
-      const auto &coarse_owned_dofs =
-        mg_problem[level].get_locally_owned_dofs();
-      const auto &relevant_dofs =
-        mg_problem[level + 1].get_locally_relevant_dofs();
-      const auto &coarse_relevant_dofs =
-        mg_problem[level].get_locally_relevant_dofs();
+      // Nested (geometric) transfer only if the fine level is a global
+      // refinement of the coarse one.  Graded meshes are regenerated at every
+      // level and are not nested; the same holds whenever the base meshes
+      // differ.  The criterion is based on global quantities, so all ranks
+      // take the same branch.
+      bool nested =
+        (fine_tria.n_global_coarse_cells() ==
+         coarse_tria.n_global_coarse_cells()) &&
+        (fine_tria.n_global_levels() == coarse_tria.n_global_levels() + 1);
+      const auto prm = fine_op.get_parameters();
+      if (prm->triangulation_parameters.use_graded_mesh)
+        nested = false;
 
-      sparsity_pattern[level].reinit(m, n, relevant_dofs);
-      sparsity_pattern_transpose[level].reinit(n, m, coarse_relevant_dofs);
+      std::shared_ptr<MGTwoLevelTransferBase<DVec>> t;
+      if (nested)
+        {
+          auto g = std::make_shared<MGTwoLevelTransfer<dim, DVec>>();
+          g->reinit_geometric_transfer(fine_op.get_dof_handler(),
+                                       coarse_op.get_dof_handler(),
+                                       fine_op.get_constraints(),
+                                       coarse_op.get_constraints());
+          t = g;
+        }
+      else
+        {
+          // Non-nested (regenerated, e.g. graded) level meshes.  deal.II's
+          // MGTwoLevelTransferNonNested returned wrong values on graded meshes
+          // (verified against direct point evaluation), so we assemble the
+          // interpolation matrix ourselves: row i (a free fine DoF with
+          // support point x_i) holds the coarse basis functions evaluated at
+          // x_i.  Restriction is its exact transpose, which keeps the V-cycle
+          // symmetric.
+          const auto &fdh        = fine_op.get_dof_handler();
+          const auto &cdh        = coarse_op.get_dof_handler();
+          const auto &fine_owned = fine_op.get_locally_owned_dofs();
+          const auto &coarse_own = coarse_op.get_locally_owned_dofs();
+          const auto &fcst       = fine_op.get_constraints();
+          const auto &ccst       = coarse_op.get_constraints();
+          const auto  fmap       = fine_op.get_fe_mapping();
+          const auto  cmap       = coarse_op.get_fe_mapping();
+          const auto &fe_c       = cdh.get_fe();
+          const unsigned int nd  = fe_c.n_dofs_per_cell();
+          AssertThrow(nd <= 4,
+                      ExcMessage("non-nested transfer: only P1 simplices supported"));
 
-      internal::CellIDTranslator<dim> cell_id_translator(
-        refine_dh.get_triangulation().n_global_coarse_cells(),
-        refine_dh.get_triangulation().n_global_levels());
+          std::map<types::global_dof_index, Point<dim>> support_points;
+          DoFTools::map_dofs_to_support_points(fmap, fdh, support_points);
+          std::vector<Point<dim>>              points;
+          std::vector<types::global_dof_index> rows;
+          for (const auto i : fine_owned)
+            if (!fcst.is_constrained(i))
+              {
+                const auto it = support_points.find(i);
+                AssertThrow(it != support_points.end(),
+                            ExcMessage("missing support point"));
+                points.push_back(it->second);
+                rows.push_back(i);
+              }
 
-      for (const auto &r_cell : refine_dh.active_cell_iterators())
-        if (r_cell->is_locally_owned() && r_cell->material_id() != 1)
-          {
-            std::vector<types::global_dof_index> r_indices(dofs_per_cell);
-            r_cell->get_dof_indices(r_indices);
-
-            const auto id_index =
-              cell_id_translator.translate(r_cell->parent());
-            const auto id = cell_id_translator.to_cell_id(id_index);
-
-            const auto r_to_c_cell =
-              coarse_dh.get_triangulation().create_cell_iterator(id);
-            {
-              const auto c_cell =
-                typename DoFHandler<dim>::active_cell_iterator(
-                  &coarse_dh.get_triangulation(),
-                  r_to_c_cell->level(),
-                  r_to_c_cell->index(),
-                  &coarse_dh);
-              if (!c_cell->is_artificial() && c_cell->material_id() != 1)
+          using Packed = Tensor<1, 8, double>; // 4 DoF indices + 4 weights
+          Utilities::MPI::RemotePointEvaluation<dim> rpe(
+            typename Utilities::MPI::RemotePointEvaluation<dim>::AdditionalData(
+              1e-8, /*enforce_unique_mapping=*/true));
+          rpe.reinit(points, cdh.get_triangulation(), cmap);
+          const std::function<void(const ArrayView<Packed> &,
+                                   const typename Utilities::MPI::
+                                     RemotePointEvaluation<dim>::CellData &)>
+            evaluate = [&](const ArrayView<Packed> &values,
+                           const typename Utilities::MPI::
+                             RemotePointEvaluation<dim>::CellData &cell_data) {
+              std::vector<types::global_dof_index> idx(nd);
+              for (const auto c : cell_data.cell_indices())
                 {
-                  std::vector<types::global_dof_index> c_indices(dofs_per_cell);
-                  c_cell->get_dof_indices(c_indices);
-
-                  for (const auto r_ind : r_indices)
-                    for (const auto c_ind : c_indices)
-                      {
-                        sparsity_pattern[level].add(r_ind, c_ind);
-                        sparsity_pattern_transpose[level].add(c_ind, r_ind);
-                      }
+                  const auto cell =
+                    cell_data.get_active_cell_iterator(c)->as_dof_handler_iterator(cdh);
+                  cell->get_dof_indices(idx);
+                  const auto unit_points = cell_data.get_unit_points(c);
+                  const auto local       = cell_data.get_data_view(c, values);
+                  for (unsigned int q = 0; q < unit_points.size(); ++q)
+                    {
+                      Packed a;
+                      for (unsigned int j = 0; j < 4; ++j)
+                        {
+                          a[j]     = -1.0;
+                          a[4 + j] = 0.0;
+                        }
+                      for (unsigned int j = 0; j < nd; ++j)
+                        {
+                          // homogeneous coarse constraints (exterior / Dirichlet):
+                          // the coarse function vanishes there -> drop the column
+                          if (ccst.is_constrained(idx[j]))
+                            {
+                              const auto *e = ccst.get_constraint_entries(idx[j]);
+                              AssertThrow((e == nullptr || e->empty()) &&
+                                            !ccst.is_inhomogeneously_constrained(idx[j]),
+                                          ExcMessage("non-nested transfer: only "
+                                                     "homogeneous zero constraints supported"));
+                              continue;
+                            }
+                          a[j]     = static_cast<double>(idx[j]);
+                          a[4 + j] = fe_c.shape_value(j, unit_points[q]);
+                        }
+                      local[q] = a;
+                    }
                 }
-            }
-          }
-      SparsityTools::distribute_sparsity_pattern(sparsity_pattern[level],
-                                                 owned_dofs,
-                                                 mpi_communicator,
-                                                 relevant_dofs);
-      SparsityTools::distribute_sparsity_pattern(
-        sparsity_pattern_transpose[level],
-        coarse_owned_dofs,
-        mpi_communicator,
-        coarse_relevant_dofs);
+            };
+          const std::vector<Packed> packed =
+            rpe.template evaluate_and_process<Packed>(evaluate);
+          const auto &ptrs = rpe.get_point_ptrs();
 
-
-      sparsity_pattern[level].compress();
-      sparsity_pattern_transpose[level].compress();
-      prolongation_matrices[level - min_level] =
-        std::make_shared<typename TrilinosWrappers::SparseMatrix>();
-      restriction_matrices[level - min_level] =
-        std::make_shared<typename TrilinosWrappers::SparseMatrix>();
-      prolongation_matrices[level - min_level]->reinit(owned_dofs,
-                                                       coarse_owned_dofs,
-                                                       sparsity_pattern[level],
-                                                       mpi_communicator);
-      restriction_matrices[level - min_level]->reinit(
-        coarse_owned_dofs,
-        owned_dofs,
-        sparsity_pattern_transpose[level],
-        mpi_communicator);
-    }
-
-  for (unsigned int level = min_level; level <= max_level - 1; ++level)
-    {
-      const auto &coarse_dh = mg_problem[level].get_dof_handler();
-      const auto &refine_dh = mg_problem[level + 1].get_dof_handler();
-
-      const auto &owned_dofs = mg_problem[level + 1].get_locally_owned_dofs();
-      const auto &relevant_dofs =
-        mg_problem[level + 1].get_locally_relevant_dofs();
-
-      internal::CellIDTranslator<dim> cell_id_translator(
-        refine_dh.get_triangulation().n_global_coarse_cells(),
-        refine_dh.get_triangulation().n_global_levels());
-
-      for (const auto &r_cell : refine_dh.active_cell_iterators())
-        if (r_cell->is_locally_owned() && r_cell->material_id() != 1)
-          {
-            std::vector<types::global_dof_index> r_indices(dofs_per_cell);
-            r_cell->get_dof_indices(r_indices);
-
-            const auto id_index =
-              cell_id_translator.translate(r_cell->parent());
-            const auto id = cell_id_translator.to_cell_id(id_index);
-
-            const auto r_to_c_cell =
-              coarse_dh.get_triangulation().create_cell_iterator(id);
+          DynamicSparsityPattern dsp(fdh.n_dofs(), cdh.n_dofs(), fine_owned);
+          std::vector<std::vector<std::pair<types::global_dof_index, double>>>
+                       entries(rows.size());
+          unsigned int n_not_found = 0;
+          for (unsigned int k = 0; k < rows.size(); ++k)
             {
-              const auto c_cell =
-                typename DoFHandler<dim>::active_cell_iterator(
-                  &coarse_dh.get_triangulation(),
-                  r_to_c_cell->level(),
-                  r_to_c_cell->index(),
-                  &coarse_dh);
-              if (!c_cell->is_artificial() && c_cell->material_id() != 1)
+              if (ptrs[k + 1] == ptrs[k])
                 {
-                  std::vector<types::global_dof_index> c_indices(dofs_per_cell);
-                  c_cell->get_dof_indices(c_indices);
-
-                  const auto cell_prolongation_matrix =
-                    MGTools::compute_prolongate_matrix<dim>(r_cell, c_cell);
-
-                  for (unsigned int i = 0; i < r_cell->n_vertices(); ++i)
-                    for (unsigned int j = 0; j < c_cell->n_vertices(); ++j)
-                      {
-                        prolongation_matrices[level - min_level]->set(
-                          r_indices[i],
-                          c_indices[j],
-                          cell_prolongation_matrix(i, j));
-                        restriction_matrices[level - min_level]->set(
-                            c_indices[j],
-                            r_indices[i],
-                            cell_prolongation_matrix(i, j));
-                      }
+                  ++n_not_found;
+                  continue;
                 }
+              const Packed &a = packed[ptrs[k]];
+              for (unsigned int j = 0; j < 4; ++j)
+                if (a[j] >= 0.0 && std::abs(a[4 + j]) > 1e-14)
+                  {
+                    const auto cj =
+                      static_cast<types::global_dof_index>(std::llround(a[j]));
+                    entries[k].emplace_back(cj, a[4 + j]);
+                    dsp.add(rows[k], cj);
+                  }
             }
-          }
-      prolongation_matrices[level - min_level]->compress(
-        VectorOperation::insert);
-      restriction_matrices[level - min_level]->compress(
-        VectorOperation::insert);
+          n_not_found = Utilities::MPI::sum(n_not_found, gc_comm);
+          if (n_not_found > 0 && Utilities::MPI::this_mpi_process(gc_comm) == 0)
+            std::cout << "Warning: non-nested transfer " << level << "->"
+                      << level + 1 << ": " << n_not_found
+                      << " fine support points not found in the coarse mesh"
+                      << std::endl;
+          auto P = std::make_shared<TrilinosWrappers::SparseMatrix>();
+          P->reinit(fine_owned, coarse_own, dsp, gc_comm);
+          for (unsigned int k = 0; k < rows.size(); ++k)
+            for (const auto &e : entries[k])
+              P->set(rows[k], e.first, e.second);
+          P->compress(VectorOperation::insert);
+          prolongation_matrices[level - min_level] = P;
+        }
+      gc_transfers[level - min_level] = t;
+      gc_nested[level - min_level]    = nested;
     }
 }
 
+
+template <int dim>
+typename MGSimplexNestedTransfer<dim>::DVec
+MGSimplexNestedTransfer<dim>::make_dvec(const unsigned int level) const
+{
+  return DVec(gc_owned[level - min_level], gc_relevant[level - min_level], gc_comm);
+}
+
+
+template <int dim>
+void
+MGSimplexNestedTransfer<dim>::to_dvec(const VectorType  &t,
+                                      const unsigned int level,
+                                      DVec              &d) const
+{
+  LinearAlgebra::ReadWriteVector<double> rw(gc_owned[level - min_level]);
+  rw.import_elements(t, VectorOperation::insert);
+  d.import_elements(rw, VectorOperation::insert);
+  d.update_ghost_values();
+}
+
+
+template <int dim>
+void
+MGSimplexNestedTransfer<dim>::from_dvec(const DVec        &d,
+                                        const unsigned int level,
+                                        VectorType        &t,
+                                        const bool         add) const
+{
+  LinearAlgebra::ReadWriteVector<double> rw(gc_owned[level - min_level]);
+  rw.import_elements(d, VectorOperation::insert);
+  t.import_elements(rw, add ? VectorOperation::add : VectorOperation::insert);
+}
 
 
 template <int dim>
@@ -1983,13 +2186,19 @@ MGSimplexNestedTransfer<dim>::prolongate(const unsigned int to_level,
                                          const VectorType  &src) const
 {
   Assert((to_level - min_level >= 1) &&
-           (to_level - min_level <= prolongation_matrices.size()),
-         ExcIndexRange(to_level, 1, prolongation_matrices.size() + 1));
-
-
-  prolongation_matrices[to_level - min_level - 1]->vmult(dst, src);
-  dst.compress(VectorOperation::insert);
-  // constraints[to_level - min_level]->distribute(dst);
+           (to_level - min_level <= gc_transfers.size()),
+         ExcIndexRange(to_level, 1, gc_transfers.size() + 1));
+  if (!gc_nested[to_level - min_level - 1])
+    {
+      prolongation_matrices[to_level - min_level - 1]->vmult(dst, src);
+      return;
+    }
+  DVec src_d = make_dvec(to_level - 1);
+  DVec dst_d = make_dvec(to_level);
+  to_dvec(src, to_level - 1, src_d);
+  dst_d = 0.0;
+  gc_transfers[to_level - min_level - 1]->prolongate_and_add(dst_d, src_d);
+  from_dvec(dst_d, to_level, dst, /*add=*/false);
 }
 
 template <int dim>
@@ -1999,12 +2208,19 @@ MGSimplexNestedTransfer<dim>::restrict_and_add(const unsigned int from_level,
                                                const VectorType  &src) const
 {
   Assert((from_level - min_level >= 1) &&
-           (from_level - min_level <= restriction_matrices.size()),
-         ExcIndexRange(from_level, 1, restriction_matrices.size() + 1));
-
-  restriction_matrices[from_level - min_level - 1]->vmult_add(dst, src);
-  dst.compress(VectorOperation::add);
-  // constraints[from_level - min_level - 1]->distribute(dst);
+           (from_level - min_level <= gc_transfers.size()),
+         ExcIndexRange(from_level, 1, gc_transfers.size() + 1));
+  if (!gc_nested[from_level - min_level - 1])
+    {
+      prolongation_matrices[from_level - min_level - 1]->Tvmult_add(dst, src);
+      return;
+    }
+  DVec src_d = make_dvec(from_level);
+  DVec dst_d = make_dvec(from_level - 1);
+  to_dvec(src, from_level, src_d);
+  dst_d = 0.0;
+  gc_transfers[from_level - min_level - 1]->restrict_and_add(dst_d, src_d);
+  from_dvec(dst_d, from_level - 1, dst, /*add=*/true);
 }
 
 template <int dim>
@@ -2015,13 +2231,11 @@ MGSimplexNestedTransfer<dim>::prolongate_and_add(const unsigned int to_level,
 {
   VectorType temp;
   temp.reinit(dst, true);
-
   this->prolongate(to_level, temp, src);
-
   dst += temp;
   dst.compress(VectorOperation::add);
-  // constraints[to_level - min_level]->distribute(dst);
 }
+
 
 
 template <int dim>
@@ -2106,10 +2320,10 @@ VOMultigridSolver<dim>::initialize()
 
   operators[max_level].compute_rhs();
 
+  // Note: the level triangulations and DoF handlers are kept alive; the
+  // non-nested (point-evaluation) transfer uses them during every solve.
   for (auto l = max_level - 1; l >= min_level; --l)
     {
-      operators[l].get_dof_handler().clear();
-      operators[l].get_triangulation().clear();
       operators[l].get_rhs().clear();
       operators[l].get_solution().clear();
       operators[l].get_serial_dof_handler().clear();
@@ -2211,12 +2425,34 @@ VOMultigridSolver<dim>::solve()
   });
 
 
+  // The point-evaluation transfer used on non-nested (e.g. graded) level
+  // meshes makes the V-cycle only approximately symmetric, which can stall CG.
+  // Use flexible GMRES in that case; nested hierarchies keep CG.
+  bool nested_hierarchy = true;
+  for (unsigned int l = min_level + 1; l <= max_level; ++l)
+    nested_hierarchy = nested_hierarchy && transfers.is_nested(l);
   timer.enter_subsection("MG solve");
-  solver.solve(op, solution, rhs, preconditioner);
+  if (nested_hierarchy)
+    solver.solve(op, solution, rhs, preconditioner);
+  else
+    {
+      SolverFGMRES<VectorType> fgmres(
+        solver_control,
+        mem,
+        typename SolverFGMRES<VectorType>::AdditionalData(50));
+      fgmres.connect([&](const unsigned int iteration,
+                         const double       check_value,
+                         const VectorType &) {
+        pcout << "Preconditioned FGMRES iterate " << iteration << ": "
+              << check_value << std::endl;
+        return SolverControl::success;
+      });
+      fgmres.solve(op, solution, rhs, preconditioner);
+    }
   timer.leave_subsection();
-
   pcout << "SOLVE: " << solver_control.last_step()
-        << " PCG iterations needed to obtain convergence." << std::endl;
+        << (nested_hierarchy ? " PCG" : " FGMRES")
+        << " iterations needed to obtain convergence." << std::endl;
 }
 
 template <int dim>

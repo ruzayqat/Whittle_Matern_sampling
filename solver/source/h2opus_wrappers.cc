@@ -874,9 +874,15 @@ namespace H2OpusWrappers
   {
     (void)prm;
     const unsigned int n = Utilities::MPI::n_mpi_processes(mpi_comm);
-    Assert(n && !(n & (n - 1)),
-           ExcMessage("In order to compute with H2Opus, the number of cores"
-                      "must be some power of 2."));
+    // The KD-tree partition assigns each cell to a rank through a bit path of
+    // length log2(n), so the number of MPI ranks must be a power of two; the
+    // distributed H2OPUS matrices rely on the same structure.  Check this in
+    // all build types: with a non-power-of-two rank count the Release build
+    // used to produce an inconsistent partition and deadlock later on.
+    AssertThrow(n && !(n & (n - 1)),
+                ExcMessage("The number of MPI ranks (" + std::to_string(n) +
+                           ") must be a power of 2 for the H2OPUS KD-tree "
+                           "partition (use e.g. 8, 16, 32 or 64 ranks)."));
 
     const unsigned int              n_vertices = tria_serial.n_vertices();
     H2OpusWrappers::PointCloud<dim> point_cloud(tria_serial, n_vertices);
