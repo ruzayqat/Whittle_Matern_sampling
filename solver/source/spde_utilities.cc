@@ -56,7 +56,10 @@ namespace dealii
       sp.copy_from(dsp);
       mass_matrix.reinit(sp);
 
-      QGauss<dim>        quadrature_formula(1);
+      // Gauss rule of the cell type, exact for the P1 mass matrix (a QGauss rule on
+      // simplex cells puts its points outside the reference triangle)
+      const Quadrature<dim> quadrature_formula =
+        fe.reference_cell().template get_gauss_type_quadrature<dim>(fe.degree + 1);
       FEValues<dim>      fe_values(mapping,
                               fe,
                               quadrature_formula,

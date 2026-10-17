@@ -16,7 +16,12 @@
 #include <deal.II/multigrid/mg_transfer_global_coarsening.h>
 
 #include <deal.II/numerics/data_out.h>
+#include <deal.II/base/mpi_remote_point_evaluation.h>
+#include <deal.II/numerics/vector_tools_evaluate.h>
+#include <sstream>
+#include <deal.II/base/timer.h>
 #include <deal.II/numerics/vector_tools.h>
+#include <deal.II/grid/cell_id_translator.h>
 
 #include <gsl/gsl_sf_bessel.h>
 #include <gsl/gsl_sf_gamma.h>
@@ -247,7 +252,14 @@ namespace
                        dsp,
                        mpi_communicator);
 
-    QGauss<dim>   quad(fe.degree + 1);
+    // Gauss rule of the cell type: QGauss on quadrilaterals, QGaussSimplex on triangles.
+    // (QGauss<dim> on simplex cells puts points outside the reference triangle with the
+    // weights of the unit square and gives a wrong, vertex-numbering-dependent mass matrix.)
+    // MASS_LEGACY_QGAUSS=1 restores the old rule for comparison.
+    const Quadrature<dim> quad =
+      std::getenv("MASS_LEGACY_QGAUSS") ?
+        Quadrature<dim>(QGauss<dim>(fe.degree + 1)) :
+        fe.reference_cell().template get_gauss_type_quadrature<dim>(fe.degree + 1);
     FEValues<dim> fe_v(mapping, fe, quad, update_values | update_JxW_values);
     FullMatrix<double> local_mass(fe.dofs_per_cell, fe.dofs_per_cell);
     std::vector<types::global_dof_index> local_dof_indices(fe.dofs_per_cell);
@@ -327,8 +339,10 @@ namespace
                 ExcMessage(
                   "Require MIN_LEVEL < LEVEL for SolutionSelfConvergence"));
 
-    auto prm = std::make_shared<TestParameters<dim>>();
-    prm->initialize(RESOURCE_DIR + ("/tests/" + prm_file),
+    // SOL_PRM=<name>: parameter file under resources/tests instead of the default one
+    const char *env_sol_prm = std::getenv("SOL_PRM");
+    auto        prm         = std::make_shared<TestParameters<dim>>();
+    prm->initialize(RESOURCE_DIR + ("/tests/" + (env_sol_prm ? std::string(env_sol_prm) : prm_file)),
                     RESOURCE_DIR + ("/tests/" + used_prm_file));
 
     MGLevelObject<MPIVariableOrder<dim>> operators(min_level, fine_level, prm);
@@ -544,10 +558,27 @@ namespace
                     });
                   }
 
-                solver.solve(operators[l],
-                             operators[l].get_solution(),
-                             operators[l].get_rhs(),
-                             preconditioner);
+                bool nested_hierarchy = true;
+                for (unsigned int k = min_level + 1; k <= l; ++k)
+                  nested_hierarchy = nested_hierarchy && transfers.is_nested(k);
+                if (nested_hierarchy)
+                  solver.solve(operators[l],
+                               operators[l].get_solution(),
+                               operators[l].get_rhs(),
+                               preconditioner);
+                else
+                  {
+                    // non-nested (graded) hierarchy: V-cycle only approximately
+                    // symmetric, so use flexible GMRES instead of CG
+                    SolverFGMRES<VectorType> fgmres(
+                      solver_control,
+                      mem,
+                      typename SolverFGMRES<VectorType>::AdditionalData(50));
+                    fgmres.solve(operators[l],
+                                 operators[l].get_solution(),
+                                 operators[l].get_rhs(),
+                                 preconditioner);
+                  }
 
                 solver_iterations[l] = solver_control.last_step();
               }
@@ -842,8 +873,10 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
   unsigned int max_level    = env_max ? std::atoi(env_max) : 3;
 
   auto prm = std::make_shared<TestParameters<dim>>();
-  prm->initialize(RESOURCE_DIR "/tests/mpi_spde_square_test.prm",
-                  RESOURCE_DIR "/tests/used_mpi_spde_square_cov_conv.prm");
+  const char *env_prm_file = std::getenv("PRM_FILE");
+  prm->initialize(env_prm_file ? std::string(env_prm_file) :
+                                 std::string(RESOURCE_DIR "/tests/mpi_spde_square_test.prm"),
+                  std::string(RESOURCE_DIR "/tests/used_mpi_spde_square_cov_conv.prm"));
 
   // Build all levels
   MGLevelObject<MPIVariableOrder<dim>> operators(min_level, max_level, prm);
@@ -869,7 +902,7 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
     }
 
   // Build transfer operators
-  MGSimplexNestedTransfer<dim> transfers;
+  MGSimplexNestedTransfer<dim> transfers;  // library transfer: geometric if nested, explicit interpolation otherwise
   transfers.build(operators);
 
   // -----------------------------------------------------------------
@@ -917,6 +950,7 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
   std::map<unsigned int, LAPACKFullMatrix<double>> C_by_level;
   std::map<unsigned int, LAPACKFullMatrix<double>> M_by_level;
   std::map<unsigned int, std::vector<Point<dim>>>  dof_coords_by_level;
+  std::map<unsigned int, std::vector<bool>>        constrained_by_level;
 
   for (unsigned int l = min_level; l <= max_level; ++l)
     {
@@ -959,6 +993,16 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
           }
       }
 
+      // Constrained (exterior) DoFs on all ranks: their columns of A are the
+      // identity, so the (expensive) operator application can be skipped.
+      std::vector<int> is_constrained_all(n, 0);
+      {
+        std::vector<int> loc(n, 0);
+        for (const auto i : owned)
+          if (prob.get_constraints().is_constrained(i))
+            loc[i] = 1;
+        MPI_Allreduce(loc.data(), is_constrained_all.data(), n, MPI_INT, MPI_SUM, mpi_comm);
+      }
       // --- Build dense operator A via vmult on unit vectors ---
       LAPACKFullMatrix<double>      A_dense(n, n);
       TrilinosWrappers::MPI::Vector e(owned, mpi_comm);
@@ -969,6 +1013,12 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
 
       for (unsigned int j = 0; j < n; ++j)
         {
+          if (is_constrained_all[j])
+            {
+              if (rank == 0)
+                A_dense(j, j) = 1.0;
+              continue;
+            }
           e = 0;
           if (owned.is_element(j))
             e[j] = 1.0;
@@ -998,6 +1048,30 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
       TrilinosWrappers::SparseMatrix mass_sparse;
       assemble_interior_mass_matrix(prob, mass_sparse);
       LAPACKFullMatrix<double> M_dense = sparse_to_dense(mass_sparse, n, owned);
+      // Constrained (exterior / interface) DoFs are not degrees of freedom of
+      // the field: remove them from the white-noise mass matrix so that the
+      // covariance C = G M G^T vanishes on them (G is the identity there).
+      {
+        const auto         &cst = prob.get_constraints();
+        std::vector<double> local_flag(n, 0.0), flag(n, 0.0);
+        for (const auto i : owned)
+          if (cst.is_constrained(i))
+            local_flag[i] = 1.0;
+        MPI_Reduce(local_flag.data(), flag.data(), n, MPI_DOUBLE, MPI_SUM, 0, mpi_comm);
+        if (rank == 0)
+          {
+            std::vector<bool> c(n, false);
+            unsigned int      n_c = 0;
+            for (unsigned int i = 0; i < n; ++i)
+              if (flag[i] > 0.5) { c[i] = true; ++n_c; }
+            for (unsigned int i = 0; i < n; ++i)
+              if (c[i])
+                for (unsigned int j = 0; j < n; ++j)
+                  { M_dense(i, j) = 0.0; M_dense(j, i) = 0.0; }
+            constrained_by_level[l] = c;
+            std::cout << "    constrained DoFs removed from M: " << n_c << std::endl;
+          }
+      }
 
       // --- Compute C = G M G^T on rank 0 ---
       if (rank == 0)
@@ -1185,7 +1259,7 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
           for (unsigned int i = 0; i < n_fine; ++i)
             {
               // Skip boundary / constrained DOFs (M diagonal ~ 0)
-              if (M_fine(i, i) < 1e-15)
+              if (M_fine(i, i) < 1e-15 || constrained_by_level[l][i])
                 continue;
               idx_all.push_back(i);
               if (pts[i][0] <= 0.0)
@@ -1352,7 +1426,7 @@ TEST(MPISquareTest, GradedCovarianceSelfConvergence)
                   << std::endl;
     }
 
-  MGSimplexNonNestedTransfer<dim> transfers;
+  MGSimplexNestedTransfer<dim> transfers; // library transfer (explicit interpolation on non-nested levels)
   transfers.build(operators);
 
   // --- Gather DOF coordinates per level (for subregion masks) ---
@@ -2060,4 +2134,893 @@ TEST(MPISquareTest, CGSolverDiagnostic)
 
   if (rank == 0)
     std::cout << "CGSolverDiagnostic done." << std::endl;
+}
+
+// ===========================================================================
+// Diagnostics: build grids + transfers only (no assembly) and check that the
+// nested prolongation reproduces a linear function exactly.
+//   MIN_LEVEL, MAX_LEVEL, PRM (basename in resources/tests)
+// ===========================================================================
+TEST(MPISquareTest, TransferDiagnostics)
+{
+  const unsigned int dim = 2;
+  const char *env_min = std::getenv("MIN_LEVEL");
+  const char *env_max = std::getenv("MAX_LEVEL");
+  const char *env_prm = std::getenv("PRM");
+  const unsigned int min_level = env_min ? std::atoi(env_min) : 2;
+  const unsigned int max_level = env_max ? std::atoi(env_max) : 4;
+  const std::string  prm_name  = env_prm ? env_prm : "mpi_spde_square_bump_test.prm";
+
+  auto prm = std::make_shared<TestParameters<dim>>();
+  prm->initialize(RESOURCE_DIR + ("/tests/" + prm_name),
+                  RESOURCE_DIR + std::string("/tests/used_transfer_diag.prm"));
+  MGLevelObject<MPIVariableOrder<dim>> operators(min_level, max_level, prm);
+  const auto        &mpi_comm = operators[max_level].get_mpi_communicator();
+  const unsigned int rank     = Utilities::MPI::this_mpi_process(mpi_comm);
+  const unsigned int n_ranks  = Utilities::MPI::n_mpi_processes(mpi_comm);
+
+  for (int l = max_level; l >= static_cast<int>(min_level); --l)
+    {
+      prm->triangulation_parameters.n_global_refinements = l;
+      operators[l].make_grid();
+      operators[l].setup_system();
+      if (rank == 0)
+        std::cout << "  level " << l << " ndofs=" << operators[l].get_dof_handler().n_dofs() << std::endl;
+    }
+
+  // constraint consistency: owned constrained DoFs vs owned DoFs touching a visible exterior cell
+  for (unsigned int l = min_level; l <= max_level; ++l)
+    {
+      const auto &dh = operators[l].get_dof_handler();
+      const auto &owned = operators[l].get_locally_owned_dofs();
+      const auto &cst = operators[l].get_constraints();
+      std::vector<bool> touch(owned.n_elements(), false);
+      unsigned int n_ext_owned = 0, n_ext_ghost = 0, n_art = 0;
+      for (const auto &c : dh.active_cell_iterators())
+        {
+          if (c->is_artificial()) { ++n_art; continue; }
+          if (c->material_id() == 1)
+            {
+              if (c->is_locally_owned()) ++n_ext_owned; else ++n_ext_ghost;
+              std::vector<types::global_dof_index> idx(dh.get_fe().dofs_per_cell);
+              c->get_dof_indices(idx);
+              for (auto i : idx) if (owned.is_element(i)) touch[owned.index_within_set(i)] = true;
+            }
+        }
+      unsigned int n_cst = 0, n_touch = 0, n_cst_not_touch = 0, n_touch_not_cst = 0;
+      for (const auto i : owned)
+        {
+          const bool c1 = cst.is_constrained(i), t1 = touch[owned.index_within_set(i)];
+          n_cst += c1; n_touch += t1; n_cst_not_touch += (c1 && !t1); n_touch_not_cst += (t1 && !c1);
+        }
+      const unsigned int g_cst = Utilities::MPI::sum(n_cst, mpi_comm), g_touch = Utilities::MPI::sum(n_touch, mpi_comm),
+        g_cnt = Utilities::MPI::sum(n_cst_not_touch, mpi_comm), g_tnc = Utilities::MPI::sum(n_touch_not_cst, mpi_comm),
+        g_eo = Utilities::MPI::sum(n_ext_owned, mpi_comm), g_eg = Utilities::MPI::sum(n_ext_ghost, mpi_comm),
+        g_art = Utilities::MPI::sum(n_art, mpi_comm);
+      if (rank == 0) std::cout << "  level " << l << ": owned DoFs constrained " << g_cst
+                               << ", touching exterior " << g_touch
+                               << ", constrained-but-not-touching " << g_cnt
+                               << ", touching-but-not-constrained " << g_tnc
+                               << " | exterior cells owned " << g_eo << " ghost " << g_eg
+                               << " artificial cells " << g_art << std::endl;
+    }
+
+  // count locally owned fine cells whose parent is absent from this rank's coarse triangulation
+  for (unsigned int l = min_level; l < max_level; ++l)
+    {
+      const auto &coarse_tria = operators[l].get_dof_handler().get_triangulation();
+      const auto &fine_dh     = operators[l + 1].get_dof_handler();
+      if (fine_dh.get_triangulation().n_global_levels() < 2)
+        {
+          if (rank == 0) std::cout << "  levels " << l << "->" << l + 1 << ": fine mesh is not a refinement (regenerated); parent check skipped" << std::endl;
+          continue;
+        }
+      internal::CellIDTranslator<dim> tr(fine_dh.get_triangulation().n_global_coarse_cells(),
+                                         fine_dh.get_triangulation().n_global_levels());
+      unsigned int missing = 0, total = 0;
+      for (const auto &c : fine_dh.active_cell_iterators())
+        if (c->is_locally_owned() && c->material_id() != 1)
+          {
+            ++total;
+            const auto id = tr.to_cell_id(tr.translate(c->parent()));
+            if (!coarse_tria.contains_cell(id))
+              ++missing;
+          }
+      const unsigned int gm = Utilities::MPI::sum(missing, mpi_comm);
+      const unsigned int mx = Utilities::MPI::max(missing, mpi_comm);
+      if (rank == 0)
+        std::cout << "  levels " << l << "->" << l + 1 << ": owned fine cells with parent absent on their rank: total "
+                  << gm << " (max per rank " << mx << ") with " << n_ranks << " ranks" << std::endl;
+    }
+
+  MGSimplexNestedTransfer<dim> transfers;
+  transfers.build(operators);
+  MGSimplexNonNestedTransfer<dim> nn_transfers;
+  nn_transfers.build(operators);
+  if (rank == 0) std::cout << "  nested and non-nested transfers built" << std::endl;
+
+  // exactness on a linear function, restricted to rows that carry entries
+  ScalarFunctionFromFunctionObject<dim> lin(
+    [](const Point<dim> &p) { return 1.0 + 2.0 * p[0] + 3.0 * p[1]; });
+  for (unsigned int l = min_level + 1; l <= max_level; ++l)
+    {
+      TrilinosWrappers::MPI::Vector src(operators[l - 1].get_locally_owned_dofs(), mpi_comm);
+      TrilinosWrappers::MPI::Vector ones(operators[l - 1].get_locally_owned_dofs(), mpi_comm);
+      TrilinosWrappers::MPI::Vector ref(operators[l].get_locally_owned_dofs(), mpi_comm);
+      TrilinosWrappers::MPI::Vector dst(operators[l].get_locally_owned_dofs(), mpi_comm);
+      TrilinosWrappers::MPI::Vector mask(operators[l].get_locally_owned_dofs(), mpi_comm);
+      VectorTools::interpolate(operators[l - 1].get_fe_mapping(), operators[l - 1].get_dof_handler(), lin, src);
+      VectorTools::interpolate(operators[l].get_fe_mapping(), operators[l].get_dof_handler(), lin, ref);
+      ones = 1.0;
+      transfers.prolongate(l, dst, src);
+      transfers.prolongate(l, mask, ones);
+      std::map<types::global_dof_index, Point<dim>> sp;
+      DoFTools::map_dofs_to_support_points(operators[l].get_fe_mapping(), operators[l].get_dof_handler(), sp);
+      const auto &fc = operators[l].get_constraints();
+      // smooth non-polynomial function: nodal interpolation error should be O(h^2)
+      ScalarFunctionFromFunctionObject<dim> smooth(
+        [](const Point<dim> &p) { return std::sin(2.0 * p[0]) * std::cos(3.0 * p[1]); });
+      TrilinosWrappers::MPI::Vector src2(operators[l - 1].get_locally_owned_dofs(), mpi_comm);
+      TrilinosWrappers::MPI::Vector ref2(operators[l].get_locally_owned_dofs(), mpi_comm);
+      TrilinosWrappers::MPI::Vector dst2(operators[l].get_locally_owned_dofs(), mpi_comm);
+      VectorTools::interpolate(operators[l - 1].get_fe_mapping(), operators[l - 1].get_dof_handler(), smooth, src2);
+      VectorTools::interpolate(operators[l].get_fe_mapping(), operators[l].get_dof_handler(), smooth, ref2);
+      transfers.prolongate(l, dst2, src2);
+      double err = 0.0, err_s = 0.0; unsigned int n_rows = 0, n_free = 0, n_free_incomplete = 0, n_print = 0;
+      for (const auto i : operators[l].get_locally_owned_dofs())
+        {
+          const bool free = !fc.is_constrained(i);
+          if (free)
+            {
+              ++n_free;
+              if (std::abs(mask[i] - 1.0) > 1e-8)
+                {
+                  ++n_free_incomplete;
+                  if (n_print++ < 3)
+                    std::cout << "    [rank " << rank << "] free dof " << i << " at " << sp[i] << " has P*1 = " << mask[i] << std::endl;
+                }
+            }
+          if (std::abs(mask[i]) > 0.5)
+            {
+              ++n_rows;
+              if (free && std::abs(mask[i] - 1.0) < 1e-8)
+                {
+                  err   = std::max(err, std::abs(dst[i] - ref[i]));
+                  err_s = std::max(err_s, std::abs(dst2[i] - ref2[i]));
+                }
+            }
+        }
+      // direct point evaluation of the coarse function at the fine free DoF support points
+      {
+        LinearAlgebra::distributed::Vector<double> v_c(operators[l - 1].get_locally_owned_dofs(),
+                                                       operators[l - 1].get_locally_relevant_dofs(), mpi_comm);
+        {
+          LinearAlgebra::ReadWriteVector<double> rw(operators[l - 1].get_locally_owned_dofs());
+          rw.import_elements(src2, VectorOperation::insert);
+          v_c.import_elements(rw, VectorOperation::insert);
+          v_c.update_ghost_values();
+        }
+        std::vector<Point<dim>> pts; std::vector<types::global_dof_index> ids;
+        for (const auto i : operators[l].get_locally_owned_dofs())
+          if (!fc.is_constrained(i) && sp.count(i)) { pts.push_back(sp[i]); ids.push_back(i); }
+        Utilities::MPI::RemotePointEvaluation<dim> rpe;
+        const auto mapping_c = operators[l - 1].get_fe_mapping();
+        const auto vals = VectorTools::point_values<1>(mapping_c, operators[l - 1].get_dof_handler(), v_c, pts, rpe);
+        double e_dir = 0.0, e_tvd = 0.0; unsigned int n_cmp = 0, n_bad = 0;
+        for (unsigned int k = 0; k < pts.size(); ++k)
+          {
+            e_dir = std::max(e_dir, std::abs(vals[k] - ref2[ids[k]]));
+            if (std::abs(mask[ids[k]] - 1.0) < 1e-8)
+              {
+                ++n_cmp;
+                const double d = std::abs(dst2[ids[k]] - vals[k]);
+                e_tvd = std::max(e_tvd, d);
+                if (d > 1e-6 && n_bad++ < 3)
+                  std::cout << "    [rank " << rank << "] dof " << ids[k] << " at " << pts[k] << ": transfer " << dst2[ids[k]]
+                            << " direct " << vals[k] << " exact " << ref2[ids[k]] << std::endl;
+              }
+          }
+        e_dir = Utilities::MPI::max(e_dir, mpi_comm); e_tvd = Utilities::MPI::max(e_tvd, mpi_comm);
+        n_cmp = Utilities::MPI::sum(n_cmp, mpi_comm); n_bad = Utilities::MPI::sum(n_bad, mpi_comm);
+        if (rank == 0)
+          std::cout << "  level " << l << ": direct point evaluation max |f_c(x)-f(x)| over free fine DoFs = " << std::scientific << e_dir
+                    << "; transfer vs direct on " << n_cmp << " complete rows: max diff " << e_tvd << std::defaultfloat
+                    << " (" << n_bad << " rows differ)" << std::endl;
+      }
+      err_s = Utilities::MPI::max(err_s, mpi_comm);
+      n_free = Utilities::MPI::sum(n_free, mpi_comm);
+      n_free_incomplete = Utilities::MPI::sum(n_free_incomplete, mpi_comm);
+      if (rank == 0)
+        std::cout << "  level " << l << ": free fine DoFs " << n_free << ", with P*1 != 1: " << n_free_incomplete
+                  << "; smooth f: max |P f_c - f_f| on complete free rows = " << std::scientific << err_s << std::defaultfloat << std::endl;
+      err = Utilities::MPI::max(err, mpi_comm);
+      n_rows = Utilities::MPI::sum(n_rows, mpi_comm);
+      if (rank == 0)
+        std::cout << "  prolongation " << l - 1 << "->" << l << ": rows with entries " << n_rows
+                  << ", max |P f - f| on linear f = " << std::scientific << err << std::endl;
+      EXPECT_LT(err, 1e-10);
+      // same check with the point-evaluation (non-nested) transfer
+      {
+        TrilinosWrappers::MPI::Vector dst2(operators[l].get_locally_owned_dofs(), mpi_comm);
+        TrilinosWrappers::MPI::Vector mask2(operators[l].get_locally_owned_dofs(), mpi_comm);
+        nn_transfers.prolongate(l, dst2, src);
+        nn_transfers.prolongate(l, mask2, ones);
+        double err2 = 0.0; unsigned int n2 = 0;
+        for (const auto i : operators[l].get_locally_owned_dofs())
+          if (std::abs(mask2[i]) > 0.5)
+            { ++n2; err2 = std::max(err2, std::abs(dst2[i] - ref[i])); }
+        err2 = Utilities::MPI::max(err2, mpi_comm);
+        n2 = Utilities::MPI::sum(n2, mpi_comm);
+        if (rank == 0)
+          std::cout << "  non-nested transfer " << l - 1 << "->" << l << ": rows with entries " << n2
+                    << ", max |P f - f| on linear f = " << std::scientific << err2 << std::endl;
+      }
+    }
+}
+
+// ===========================================================================
+// Multigrid solver diagnostics: assemble levels [MIN_LEVEL, MAX_LEVEL], then
+// for a few random right-hand sides compare plain CG with MG-preconditioned CG
+// for several smoother weights / coarse tolerances.
+//   MIN_LEVEL, MAX_LEVEL, PRM (basename), N_RHS (default 2),
+//   WEIGHTS (comma list, default "1.0,0.67,0.5"),
+//   COARSE_ABSTOLS (comma list, default "<prm value>,1e-8"),
+//   N_STEPS (default: prm value)
+// ===========================================================================
+TEST(MPISquareTest, MGSolverDiagnostics)
+{
+  const unsigned int dim = 2;
+  const auto getenv_or = [](const char *k, const std::string &d) {
+    const char *v = std::getenv(k); return v ? std::string(v) : d; };
+  const auto split = [](const std::string &s) {
+    std::vector<double> out; std::stringstream ss(s); std::string tok;
+    while (std::getline(ss, tok, ',')) if (!tok.empty()) out.push_back(std::stod(tok));
+    return out; };
+  const unsigned int min_level = std::stoul(getenv_or("MIN_LEVEL", "2"));
+  const unsigned int max_level = std::stoul(getenv_or("MAX_LEVEL", "4"));
+  const unsigned int n_rhs     = std::stoul(getenv_or("N_RHS", "2"));
+  const std::string  prm_name  = getenv_or("PRM", "mpi_spde_square_bump_test.prm");
+  const std::vector<double> weights = split(getenv_or("WEIGHTS", "1.0,0.67,0.5"));
+
+  auto prm = std::make_shared<TestParameters<dim>>();
+  prm->initialize(RESOURCE_DIR + ("/tests/" + prm_name),
+                  RESOURCE_DIR + std::string("/tests/used_mg_diag.prm"));
+  if (const char *a = std::getenv("ABSTOL")) prm->solver_parameters.abstol = std::stod(a);
+  std::vector<double> coarse_tols = split(getenv_or("COARSE_ABSTOLS", ""));
+  if (coarse_tols.empty())
+    coarse_tols = {prm->multigrid_parameters.coarse_solver_abstol, 1e-8};
+  const unsigned int n_steps = std::stoul(getenv_or("N_STEPS", std::to_string(prm->multigrid_parameters.smoother_n_steps)));
+
+  MGLevelObject<MPIVariableOrder<dim>> operators(min_level, max_level, prm);
+  const auto        &mpi_comm = operators[max_level].get_mpi_communicator();
+  const unsigned int rank     = Utilities::MPI::this_mpi_process(mpi_comm);
+  for (int l = max_level; l >= static_cast<int>(min_level); --l)
+    {
+      prm->triangulation_parameters.n_global_refinements = l;
+      operators[l].make_grid();
+      operators[l].setup_system();
+      operators[l].assemble_system();
+      if (rank == 0) std::cout << "  level " << l << " ndofs=" << operators[l].get_dof_handler().n_dofs() << std::endl;
+    }
+  MGSimplexNestedTransfer<dim> transfers;
+  transfers.build(operators);
+  if (rank == 0)
+    for (unsigned int l = min_level + 1; l <= max_level; ++l)
+      std::cout << "  transfer " << l - 1 << "->" << l << ": " << (transfers.is_nested(l) ? "geometric (nested)" : "point evaluation (non-nested)") << std::endl;
+
+  using VectorType      = TrilinosWrappers::MPI::Vector;
+  using LevelMatrixType = MPIVariableOrder<dim>;
+  using SmootherType    = VOJacobi<LevelMatrixType>;
+  using MGTransferType  = MGSimplexNestedTransfer<dim>;
+  using PreconditionType = PreconditionMG<dim, VectorType, MGTransferType>;
+
+  const auto &fine_dh          = operators[max_level].get_dof_handler();
+  const auto &fine_constraints = operators[max_level].get_constraints();
+  const auto &fine_owned       = operators[max_level].get_locally_owned_dofs();
+  dealii::spde::DistributedRandomVectorGenerator<dim> random_generator(mpi_comm, 0.0, 1.0);
+
+  const std::string solvers_env = getenv_or("SOLVERS", "cg");
+  // MG-preconditioned solve (CG or flexible GMRES); returns iterations (or -1 on failure)
+  const auto solve_mg = [&](const double weight, const double coarse_abstol, VectorType &sol,
+                            const VectorType &rhs, std::vector<double> &history, const std::string &solver_name) -> int {
+    mg::Matrix<VectorType> mg_matrix(operators);
+    MGLevelObject<typename SmootherType::AdditionalData> smoother_data(min_level, max_level, weight);
+    MGSmootherPrimitivePrecondition<LevelMatrixType, SmootherType, VectorType> mg_smoother;
+    mg_smoother.set_steps(n_steps);
+    mg_smoother.initialize(operators, smoother_data);
+    mg_smoother.set_symmetric(true);
+    SolverControl coarse_ctrl(prm->multigrid_parameters.coarse_solver_maxiter, coarse_abstol, false, false);
+    PreconditionIdentity              precondition_identity;
+    PrimitiveVectorMemory<VectorType> coarse_mem;
+    SolverCG<VectorType>              coarse_solver(coarse_ctrl, coarse_mem);
+    MGCoarseGridIterativeSolver<VectorType, SolverCG<VectorType>, LevelMatrixType, PreconditionIdentity>
+      mg_coarse(coarse_solver, operators[min_level], precondition_identity);
+    Multigrid<VectorType> mg(mg_matrix, mg_coarse, transfers, mg_smoother, mg_smoother, min_level, max_level);
+    if (prm->multigrid_parameters.cycle_type == "w_cycle") mg.set_cycle(Multigrid<VectorType>::w_cycle);
+    else mg.set_cycle(Multigrid<VectorType>::v_cycle);
+    PreconditionType preconditioner(fine_dh, mg, transfers);
+    // --- probe: is the MG preconditioner symmetric and positive definite? (collective; all ranks)
+    {
+      VectorType x(fine_owned, mpi_comm), y(fine_owned, mpi_comm), Bx(fine_owned, mpi_comm), By(fine_owned, mpi_comm);
+      x = 0; y = 0;
+      random_generator.get_distributed_random_rhs(fine_dh, fine_constraints, x);
+      random_generator.get_distributed_random_rhs(fine_dh, fine_constraints, y);
+      preconditioner.vmult(Bx, x); preconditioner.vmult(By, y);
+      const double sxy = Bx * y, syx = By * x, nx = Bx.l2_norm() * y.l2_norm();
+      const double rq_x = (Bx * x) / (x * x), rq_y = (By * y) / (y * y);
+      if (rank == 0) std::cout << "    preconditioner probe: |<Bx,y>-<x,By>|/(|Bx||y|) = " << std::scientific << std::abs(sxy - syx) / nx
+                               << ", Rayleigh quotients <z,Bz>/<z,z> = " << rq_x << ", " << rq_y << std::defaultfloat << std::endl;
+    }
+    SolverControl ctrl(prm->solver_parameters.maxiter, prm->solver_parameters.abstol);
+    PrimitiveVectorMemory<VectorType> mem;
+    history.clear();
+    dealii::Timer it_timer; it_timer.start();
+    bool stalled = false;
+    const auto slot = [&](const unsigned int it, const double check, const VectorType &) {
+      history.push_back(check);
+      if (rank == 0 && (it < 10 || it % 10 == 0))
+        std::cout << "      [" << solver_name << " w=" << weight << " ctol=" << coarse_abstol << " steps=" << n_steps << "] it " << it << " res " << std::scientific << check
+                  << std::defaultfloat << "  t=" << it_timer.wall_time() << " s" << std::endl;
+      // stall guard: no factor-10 reduction after 60 iterations
+      if (it >= 60 && check > 0.1 * history.front()) { stalled = true; return SolverControl::failure; }
+      return SolverControl::success; };
+    sol = 0;
+    try
+      {
+        if (solver_name == "fgmres")
+          {
+            SolverFGMRES<VectorType> solver(ctrl, mem, typename SolverFGMRES<VectorType>::AdditionalData(50));
+            solver.connect(slot);
+            solver.solve(operators[max_level], sol, rhs, preconditioner);
+          }
+        else
+          {
+            SolverCG<VectorType> solver(ctrl, mem);
+            solver.connect(slot);
+            solver.solve(operators[max_level], sol, rhs, preconditioner);
+          }
+      }
+    catch (const std::exception &e)
+      {
+        if (rank == 0) std::cout << "    MG-" << solver_name << " " << (stalled ? "STALLED (guard)" : "FAILED") << ": " << std::string(e.what()).substr(0, 200) << std::endl;
+        return -1;
+      }
+    return static_cast<int>(ctrl.last_step());
+  };
+
+  for (unsigned int k = 0; k < n_rhs; ++k)
+    {
+      VectorType rhs(fine_owned, mpi_comm), u_ref(fine_owned, mpi_comm), u(fine_owned, mpi_comm);
+      rhs = 0;
+      random_generator.get_distributed_random_rhs(fine_dh, fine_constraints, rhs);
+      // reference: plain CG
+      SolverControl ctrl(prm->solver_parameters.maxiter, prm->solver_parameters.abstol);
+      PrimitiveVectorMemory<VectorType> mem;
+      SolverCG<VectorType> cg(ctrl, mem);
+      u_ref = 0;
+      dealii::Timer timer; timer.start();
+      cg.solve(operators[max_level], u_ref, rhs, PreconditionIdentity());
+      timer.stop();
+      const double t_ref  = timer.wall_time();
+      const double u_norm = u_ref.l2_norm(); // collective: outside the rank-0 branch
+      if (rank == 0) std::cout << "rhs " << k << ": plain CG " << ctrl.last_step() << " iterations, " << t_ref << " s, |u|=" << u_norm << std::endl;
+      std::vector<std::string> solver_names; { std::stringstream ss(solvers_env); std::string tok; while (std::getline(ss, tok, ',')) if (!tok.empty()) solver_names.push_back(tok); }
+      for (const std::string &sname : solver_names)
+      for (const double ctol : coarse_tols)
+        for (const double w : weights)
+          {
+            std::vector<double> hist;
+            dealii::Timer t2; t2.start();
+            const int its = solve_mg(w, ctol, u, rhs, hist, sname);
+            t2.stop();
+            VectorType d(u_ref); d -= u;
+            const double rel = d.l2_norm() / u_norm;
+            if (rank == 0)
+              {
+                std::cout << "  MG-" << sname << " weight=" << w << " coarse_abstol=" << ctol << " steps=" << n_steps << ": "
+                          << (its < 0 ? std::string("FAILED") : std::to_string(its) + " iterations") << ", " << t2.wall_time()
+                          << " s, rel diff to CG = " << std::scientific << rel << std::defaultfloat << "  residuals:";
+                for (unsigned int i = 0; i < hist.size(); ++i)
+                  if (i < 6 || i + 1 == hist.size() || i % 10 == 0) std::cout << " " << std::scientific << hist[i] << std::defaultfloat;
+                std::cout << std::endl;
+              }
+            EXPECT_GE(its, 0);
+          }
+    }
+}
+
+
+// ===========================================================================
+// Covariance self-convergence restricted to the free (interior, unconstrained)
+// DoFs, memory-lean version of CovarianceSelfConvergence:
+//   - dense matrices only over free DoFs (peak about 3 n_free^2 doubles),
+//   - mass matrix and interpolation matrix kept sparse,
+//   - Delta = C_f - P C_c P^T formed in place,
+//   - tr(M Delta M Delta) evaluated column by column (no extra dense matrix).
+// The error is ||R_f - I R_c||_{L2(G x G)} = tr(M Delta M Delta)^{1/2}.
+//   MIN_LEVEL, MAX_LEVEL, PRM_FILE, DAT_FILE, DENSE_THREADS
+// ===========================================================================
+namespace
+{
+  double
+  rss_gb_total(MPI_Comm comm)
+  {
+    double        kb = 0.0;
+    std::ifstream f("/proc/self/status");
+    std::string   line;
+    while (std::getline(f, line))
+      if (line.rfind("VmRSS:", 0) == 0)
+        kb = std::atof(line.substr(6).c_str());
+    return Utilities::MPI::sum(kb, comm) / 1048576.0;
+  }
+} // namespace
+
+TEST(MPISquareTest, CovarianceSelfConvergenceFree)
+{
+  const unsigned int dim = 2;
+  omp_set_num_threads(1);
+#ifdef HAS_MKL
+  mkl_set_num_threads(1);
+#endif
+  const char *env_min = std::getenv("MIN_LEVEL"), *env_max = std::getenv("MAX_LEVEL");
+  const char *env_dat = std::getenv("DAT_FILE"), *env_prm = std::getenv("PRM_FILE");
+  const char *env_thr = std::getenv("DENSE_THREADS");
+  const unsigned int min_level = env_min ? std::atoi(env_min) : 1;
+  const unsigned int max_level = env_max ? std::atoi(env_max) : 3;
+  const int          dense_threads = env_thr ? std::atoi(env_thr) : 16;
+
+  auto prm = std::make_shared<TestParameters<dim>>();
+  prm->initialize(env_prm ? std::string(env_prm) :
+                            std::string(RESOURCE_DIR "/tests/mpi_spde_square_test.prm"),
+                  std::string(RESOURCE_DIR "/tests/used_cov_free.prm"));
+  MGLevelObject<MPIVariableOrder<dim>> operators(min_level, max_level, prm);
+  const auto        &comm    = operators[max_level].get_mpi_communicator();
+  const unsigned int rank    = Utilities::MPI::this_mpi_process(comm);
+  const unsigned int n_ranks = Utilities::MPI::n_mpi_processes(comm);
+  for (int l = max_level; l >= static_cast<int>(min_level); --l)
+    {
+      prm->triangulation_parameters.n_global_refinements = l;
+      operators[l].make_grid();
+      operators[l].setup_system();
+      operators[l].assemble_system();
+      const double mem = rss_gb_total(comm);
+      if (rank == 0)
+        std::cout << "  level " << l << " ndofs=" << operators[l].get_dof_handler().n_dofs()
+                  << "  [memory " << mem << " GB]" << std::endl;
+    }
+  MGSimplexNestedTransfer<dim> transfers;
+  transfers.build(operators);
+
+  struct LevelData
+  {
+    unsigned int                         n = 0, nf = 0;
+    std::vector<types::global_dof_index> free;  // global indices of free DoFs (sorted)
+    std::vector<int>                     pos;   // global -> free position, or -1
+    std::vector<Point<dim>>              pts;   // rank 0: coordinates of free DoFs
+    std::vector<std::vector<std::pair<int, double>>> Mrow; // rank 0: sparse mass (free x free)
+    std::vector<double>                  C;     // rank 0: covariance, column-major nf x nf
+    std::vector<double>                  u;     // rank 0: solution for f = (1 - |x|^2)^2
+  };
+  std::map<unsigned int, LevelData> L;
+  std::ofstream                     ofs;
+  if (rank == 0)
+    {
+      ofs.open(env_dat ? env_dat : "cov_free.dat", std::ios::app);
+      ofs << "# level n_total n_free err_global err_left err_right err_box05\n";
+    }
+
+  for (unsigned int l = min_level; l <= max_level; ++l)
+    {
+      auto       &prob  = operators[l];
+      const auto &dh    = prob.get_dof_handler();
+      const auto &owned = prob.get_locally_owned_dofs();
+      const auto &cst   = prob.get_constraints();
+      LevelData  &D     = L[l];
+      D.n               = dh.n_dofs();
+      {
+        std::vector<int> loc(D.n, 0), isc(D.n, 0);
+        for (const auto i : owned)
+          if (cst.is_constrained(i))
+            loc[i] = 1;
+        MPI_Allreduce(loc.data(), isc.data(), D.n, MPI_INT, MPI_SUM, comm);
+        D.pos.assign(D.n, -1);
+        for (unsigned int i = 0; i < D.n; ++i)
+          if (!isc[i])
+            {
+              D.pos[i] = D.free.size();
+              D.free.push_back(i);
+            }
+        D.nf = D.free.size();
+      }
+      const int nf = D.nf;
+      // owned free rows on this rank, gathered positions on rank 0
+      std::vector<int>                     my_pos;
+      std::vector<types::global_dof_index> my_rows;
+      for (const auto i : owned)
+        if (D.pos[i] >= 0)
+          {
+            my_rows.push_back(i);
+            my_pos.push_back(D.pos[i]);
+          }
+      int              my_n = my_pos.size();
+      std::vector<int> counts(n_ranks, 0), displs(n_ranks, 0), all_pos;
+      MPI_Gather(&my_n, 1, MPI_INT, counts.data(), 1, MPI_INT, 0, comm);
+      if (rank == 0)
+        {
+          for (unsigned int r = 1; r < n_ranks; ++r)
+            displs[r] = displs[r - 1] + counts[r - 1];
+          all_pos.resize(displs[n_ranks - 1] + counts[n_ranks - 1]);
+        }
+      MPI_Gatherv(my_pos.data(), my_n, MPI_INT, all_pos.data(), counts.data(), displs.data(),
+                  MPI_INT, 0, comm);
+      // coordinates of free DoFs
+      {
+        const auto          sp = DoFTools::map_dofs_to_support_points(prob.get_fe_mapping(), dh);
+        std::vector<double> mine(2 * my_n), all(rank == 0 ? 2 * nf : 0);
+        for (int k = 0; k < my_n; ++k)
+          for (unsigned int d = 0; d < dim; ++d)
+            mine[2 * k + d] = sp.at(my_rows[k])[d];
+        std::vector<int> c2(n_ranks), d2(n_ranks);
+        for (unsigned int r = 0; r < n_ranks; ++r)
+          {
+            c2[r] = 2 * counts[r];
+            d2[r] = 2 * displs[r];
+          }
+        MPI_Gatherv(mine.data(), 2 * my_n, MPI_DOUBLE, all.data(), c2.data(), d2.data(),
+                    MPI_DOUBLE, 0, comm);
+        if (rank == 0)
+          {
+            D.pts.resize(nf);
+            for (int k = 0; k < nf; ++k)
+              D.pts[all_pos[k]] = Point<dim>(all[2 * k], all[2 * k + 1]);
+          }
+      }
+      // sparse mass matrix restricted to free DoFs
+      {
+        TrilinosWrappers::SparseMatrix mass;
+        assemble_interior_mass_matrix(prob, mass);
+        std::vector<int>    ri, ci;
+        std::vector<double> vv;
+        for (const auto i : my_rows)
+          for (auto it = mass.begin(i); it != mass.end(i); ++it)
+            if (D.pos[it->column()] >= 0 && it->value() != 0.0)
+              {
+                ri.push_back(D.pos[i]);
+                ci.push_back(D.pos[it->column()]);
+                vv.push_back(it->value());
+              }
+        int              nloc = ri.size();
+        std::vector<int> cnt(n_ranks), dsp(n_ranks, 0);
+        MPI_Gather(&nloc, 1, MPI_INT, cnt.data(), 1, MPI_INT, 0, comm);
+        int tot = 0;
+        if (rank == 0)
+          {
+            for (unsigned int r = 1; r < n_ranks; ++r)
+              dsp[r] = dsp[r - 1] + cnt[r - 1];
+            tot = dsp[n_ranks - 1] + cnt[n_ranks - 1];
+          }
+        std::vector<int>    RI(tot), CI(tot);
+        std::vector<double> VV(tot);
+        MPI_Gatherv(ri.data(), nloc, MPI_INT, RI.data(), cnt.data(), dsp.data(), MPI_INT, 0, comm);
+        MPI_Gatherv(ci.data(), nloc, MPI_INT, CI.data(), cnt.data(), dsp.data(), MPI_INT, 0, comm);
+        MPI_Gatherv(vv.data(), nloc, MPI_DOUBLE, VV.data(), cnt.data(), dsp.data(), MPI_DOUBLE, 0, comm);
+        if (rank == 0)
+          {
+            D.Mrow.assign(nf, {});
+            double total = 0.0;
+            for (int k = 0; k < tot; ++k)
+              {
+                D.Mrow[RI[k]].emplace_back(CI[k], VV[k]);
+                total += VV[k];
+              }
+            // 1^T M 1 over the free DoFs: close to |D| = pi for a correct mass matrix
+            std::cout << "  level " << l << ": mass matrix total 1^T M 1 = " << total << std::endl;
+          }
+      }
+      // dense operator over free DoFs, one column per free DoF
+      std::vector<double> A(rank == 0 ? static_cast<size_t>(nf) * nf : 0);
+      {
+        TrilinosWrappers::MPI::Vector e(owned, comm), Ae(owned, comm);
+        std::vector<double>           mine(my_n), all(rank == 0 ? nf : 0);
+        if (rank == 0)
+          std::cout << "  level " << l << ": n=" << D.n << " free=" << nf
+                    << ", building dense A over free DoFs ..." << std::endl;
+        for (int c = 0; c < nf; ++c)
+          {
+            const auto j = D.free[c];
+            e            = 0;
+            if (owned.is_element(j))
+              e[j] = 1.0;
+            e.compress(VectorOperation::insert);
+            Ae = 0;
+            prob.vmult(Ae, e);
+            for (int k = 0; k < my_n; ++k)
+              mine[k] = Ae[my_rows[k]];
+            MPI_Gatherv(mine.data(), my_n, MPI_DOUBLE, all.data(), counts.data(), displs.data(),
+                        MPI_DOUBLE, 0, comm);
+            if (rank == 0)
+              for (int k = 0; k < nf; ++k)
+                A[all_pos[k] + static_cast<size_t>(nf) * c] = all[k];
+            if (rank == 0 && (c + 1) % 2000 == 0)
+              std::cout << "    column " << c + 1 << "/" << nf << std::endl;
+          }
+      }
+      // rank 0: G = A^{-1};  C = (G M) G^T
+      if (rank == 0)
+        {
+          omp_set_num_threads(dense_threads);
+#ifdef HAS_MKL
+          mkl_set_num_threads(dense_threads);
+#endif
+          // operator energies f^T A f for two fixed functions: a bump supported in r < 0.25
+          // (exact value known from the Fourier symbol) and (1 - |x|^2)^2 (touches the boundary)
+          {
+            std::vector<double> fb(nf), fg(nf);
+            for (int i = 0; i < nf; ++i)
+              {
+                const double r2 = D.pts[i].square();
+                fb[i]           = std::pow(std::max(0.0, 1.0 - 16.0 * r2), 4);
+                fg[i]           = std::pow(std::max(0.0, 1.0 - r2), 2);
+              }
+            long double eb = 0, eg = 0;
+            for (int j = 0; j < nf; ++j)
+              {
+                const double *a = A.data() + static_cast<size_t>(nf) * j;
+                long double   sb = 0, sg = 0;
+                for (int i = 0; i < nf; ++i)
+                  {
+                    sb += static_cast<long double>(a[i]) * fb[i];
+                    sg += static_cast<long double>(a[i]) * fg[i];
+                  }
+                eb += sb * fb[j];
+                eg += sg * fg[j];
+              }
+            std::cout << "  OperatorEnergy level " << l << ": E_bump=" << std::setprecision(12)
+                      << static_cast<double>(eb) << " E_bnd=" << static_cast<double>(eg)
+                      << std::setprecision(6) << std::endl;
+          }
+          int              info = 0;
+          std::vector<int> ipiv(nf);
+          dgetrf_(&nf, &nf, A.data(), &nf, ipiv.data(), &info);
+          AssertThrow(info == 0, ExcMessage("dgetrf failed: " + std::to_string(info)));
+          double wq = 0;
+          int    lw = -1;
+          dgetri_(&nf, A.data(), &nf, ipiv.data(), &wq, &lw, &info);
+          lw = static_cast<int>(wq);
+          std::vector<double> work(lw);
+          dgetri_(&nf, A.data(), &nf, ipiv.data(), work.data(), &lw, &info);
+          AssertThrow(info == 0, ExcMessage("dgetri failed: " + std::to_string(info)));
+          std::vector<double>().swap(work);
+          std::vector<double> GM(static_cast<size_t>(nf) * nf, 0.0);
+          for (int j = 0; j < nf; ++j) // GM(:,j) = sum_k G(:,k) M(k,j), M symmetric
+            for (const auto &kv : D.Mrow[j])
+              {
+                const double *g  = A.data() + static_cast<size_t>(nf) * kv.first;
+                double       *gm = GM.data() + static_cast<size_t>(nf) * j;
+                for (int i = 0; i < nf; ++i)
+                  gm[i] += kv.second * g[i];
+              }
+          D.C.assign(static_cast<size_t>(nf) * nf, 0.0);
+          int    mm = nf, nn = nf, kk = nf, ld = nf;
+          double one = 1.0, zero = 0.0;
+          dgemm_("N", "T", &mm, &nn, &kk, &one, GM.data(), &ld, A.data(), &ld, &zero, D.C.data(), &ld);
+          // deterministic solution u = G M f_h for f = (1 - |x|^2)^2, which vanishes on the
+          // boundary of D, so the load is the same function on every level
+          {
+            std::vector<double> fh(nf), b(nf, 0.0);
+            for (int i = 0; i < nf; ++i)
+              fh[i] = std::pow(std::max(0.0, 1.0 - D.pts[i].square()), 2);
+            for (int i = 0; i < nf; ++i)
+              for (const auto &kv : D.Mrow[i])
+                b[i] += kv.second * fh[kv.first];
+            D.u.assign(nf, 0.0);
+            for (int j = 0; j < nf; ++j)
+              {
+                const double *g = A.data() + static_cast<size_t>(nf) * j;
+                for (int i = 0; i < nf; ++i)
+                  D.u[i] += g[i] * b[j];
+              }
+          }
+          omp_set_num_threads(1);
+#ifdef HAS_MKL
+          mkl_set_num_threads(1);
+#endif
+        }
+      std::vector<double>().swap(A);
+      {
+        const double mem = rss_gb_total(comm);
+        if (rank == 0)
+          std::cout << "  level " << l << ": covariance done  [memory " << mem << " GB]" << std::endl;
+      }
+      if (l == min_level)
+        continue;
+
+      // ---- pair (l-1, l): sparse P over free DoFs, by prolongating coarse unit vectors
+      LevelData &Dc  = L[l - 1];
+      const int  nc  = Dc.nf;
+      const auto &cown = operators[l - 1].get_locally_owned_dofs();
+      std::vector<std::vector<std::pair<int, double>>> Prow(rank == 0 ? nf : 0);
+      {
+        TrilinosWrappers::MPI::Vector ec(cown, comm), Pe(owned, comm);
+        for (int c = 0; c < nc; ++c)
+          {
+            const auto jc = Dc.free[c];
+            ec            = 0;
+            if (cown.is_element(jc))
+              ec[jc] = 1.0;
+            ec.compress(VectorOperation::insert);
+            Pe = 0;
+            transfers.prolongate(l, Pe, ec);
+            std::vector<int>    rr;
+            std::vector<double> vv;
+            for (int k = 0; k < my_n; ++k)
+              {
+                const double v = Pe[my_rows[k]];
+                if (std::abs(v) > 1e-14)
+                  {
+                    rr.push_back(my_pos[k]);
+                    vv.push_back(v);
+                  }
+              }
+            int              nl = rr.size();
+            std::vector<int> cnt(n_ranks), dsp(n_ranks, 0);
+            MPI_Gather(&nl, 1, MPI_INT, cnt.data(), 1, MPI_INT, 0, comm);
+            int tot = 0;
+            if (rank == 0)
+              {
+                for (unsigned int r = 1; r < n_ranks; ++r)
+                  dsp[r] = dsp[r - 1] + cnt[r - 1];
+                tot = dsp[n_ranks - 1] + cnt[n_ranks - 1];
+              }
+            std::vector<int>    RR(tot);
+            std::vector<double> VV(tot);
+            MPI_Gatherv(rr.data(), nl, MPI_INT, RR.data(), cnt.data(), dsp.data(), MPI_INT, 0, comm);
+            MPI_Gatherv(vv.data(), nl, MPI_DOUBLE, VV.data(), cnt.data(), dsp.data(), MPI_DOUBLE, 0, comm);
+            if (rank == 0)
+              for (int k = 0; k < tot; ++k)
+                Prow[RR[k]].emplace_back(c, VV[k]);
+          }
+      }
+      if (rank == 0)
+        {
+          // PC = P C_c  (nf x nc, column-major)
+          std::vector<double> PC(static_cast<size_t>(nf) * nc, 0.0);
+          for (int cc = 0; cc < nc; ++cc)
+            {
+              const double *ccol = Dc.C.data() + static_cast<size_t>(nc) * cc;
+              double       *out = PC.data() + static_cast<size_t>(nf) * cc;
+              for (int i = 0; i < nf; ++i)
+                {
+                  double sum = 0.0;
+                  for (const auto &jw : Prow[i])
+                    sum += jw.second * ccol[jw.first];
+                  out[i] = sum;
+                }
+            }
+          // Delta = C_f - PC P^T in its own buffer (C_f is still needed as the
+          // coarse covariance of the next pair)
+          std::vector<double> DeltaBuf(D.C);
+          double *Delta = DeltaBuf.data();
+          for (int k = 0; k < nf; ++k)
+            for (const auto &jw : Prow[k])
+              {
+                const double *pc = PC.data() + static_cast<size_t>(nf) * jw.first;
+                double       *dk = Delta + static_cast<size_t>(nf) * k;
+                for (int i = 0; i < nf; ++i)
+                  dk[i] -= jw.second * pc[i];
+              }
+          std::vector<double>().swap(PC);
+          // error on a region S: tr(M_S Delta_S M_S Delta_S)^{1/2}
+          const auto region_error = [&](const std::vector<char> &inS) -> double {
+            long double tr = 0.0;
+            std::vector<double> x(nf), y(nf);
+            for (int b = 0; b < nf; ++b)
+              {
+                if (!inS[b])
+                  continue;
+                const double *db = Delta + static_cast<size_t>(nf) * b;
+                std::fill(y.begin(), y.end(), 0.0);
+                for (const auto &kv : D.Mrow[b]) // (Delta M)(:,b) = sum_k Delta(:,k) M(k,b)
+                  if (inS[kv.first])
+                    {
+                      const double *dk = Delta + static_cast<size_t>(nf) * kv.first;
+                      for (int a = 0; a < nf; ++a)
+                        y[a] += kv.second * dk[a];
+                    }
+                for (int a = 0; a < nf; ++a)
+                  if (inS[a])
+                    {
+                      double xa = 0.0; // (M Delta)(a,b) = sum_k M(a,k) Delta(k,b)
+                      for (const auto &kv : D.Mrow[a])
+                        if (inS[kv.first])
+                          xa += kv.second * db[kv.first];
+                      tr += static_cast<long double>(xa) * y[a];
+                    }
+              }
+            return std::sqrt(std::max(0.0, static_cast<double>(tr)));
+          };
+          std::vector<char> all(nf, 1), left(nf), right(nf), box(nf);
+          for (int i = 0; i < nf; ++i)
+            {
+              left[i]  = D.pts[i][0] <= 0.0;
+              right[i] = D.pts[i][0] > 0.0;
+              box[i]   = std::abs(D.pts[i][0]) <= 0.5 && std::abs(D.pts[i][1]) <= 0.5;
+            }
+          const double eg = region_error(all), el = region_error(left), er = region_error(right),
+                       eb = region_error(box);
+          std::cout << "  CovSelfConvFree pair (" << l - 1 << "," << l << "): ndofs=" << D.n
+                    << " nfree=" << nf << " err_global=" << eg << " err_left=" << el
+                    << " err_right=" << er << " err_box05=" << eb << std::endl;
+          ofs << l << " " << D.n << " " << nf << " " << std::setprecision(10) << eg << " " << el
+              << " " << er << " " << eb << std::endl;
+          // self-convergence of the deterministic solution: ||u_f - P u_c||_M
+          {
+            std::vector<double> du(D.u);
+            for (int k = 0; k < nf; ++k)
+              for (const auto &jw : Prow[k])
+                du[k] -= jw.second * Dc.u[jw.first];
+            const auto sol_err = [&](const std::vector<char> &inS) {
+              long double s2 = 0.0;
+              for (int a = 0; a < nf; ++a)
+                if (inS[a])
+                  for (const auto &kv : D.Mrow[a])
+                    if (inS[kv.first])
+                      s2 += static_cast<long double>(du[a]) * kv.second * du[kv.first];
+              return std::sqrt(std::max(0.0, static_cast<double>(s2)));
+            };
+            std::cout << "  SolSelfConvFree pair (" << l - 1 << "," << l
+                      << "): err_global=" << sol_err(all) << " err_left=" << sol_err(left)
+                      << " err_right=" << sol_err(right) << " err_box05=" << sol_err(box)
+                      << std::endl;
+            // where is the difference located: radial bands of du^T M du, covariance error
+            // on the same bands, and the largest |du| with their positions
+            const std::vector<double> edges = {0.0, 0.5, 0.8, 0.9, 0.95, 0.99, 0.999, 1.0 + 1e-9};
+            std::vector<long double>  band(edges.size() - 1, 0.0);
+            std::vector<int>          band_of(nf);
+            for (int a = 0; a < nf; ++a)
+              {
+                const double r = D.pts[a].norm();
+                int          b = 0;
+                while (b + 2 < static_cast<int>(edges.size()) && r >= edges[b + 1])
+                  ++b;
+                band_of[a] = b;
+                double row = 0.0;
+                for (const auto &kv : D.Mrow[a])
+                  row += kv.second * du[kv.first];
+                band[b] += static_cast<long double>(du[a]) * row;
+              }
+            std::cout << "  SolDiffBands pair (" << l - 1 << "," << l << "):";
+            for (std::size_t b = 0; b + 1 < edges.size(); ++b)
+              std::cout << " r[" << edges[b] << "," << std::min(edges[b + 1], 1.0)
+                        << ")=" << std::sqrt(std::max(0.0L, band[b]));
+            std::cout << std::endl;
+            std::cout << "  CovDiffBands pair (" << l - 1 << "," << l << "):";
+            for (std::size_t b = 0; b + 1 < edges.size(); ++b)
+              {
+                std::vector<char> inb(nf);
+                for (int a = 0; a < nf; ++a)
+                  inb[a] = band_of[a] == static_cast<int>(b);
+                std::cout << " r[" << edges[b] << "," << std::min(edges[b + 1], 1.0)
+                          << ")=" << region_error(inb);
+              }
+            std::cout << std::endl;
+            std::vector<int> order(nf);
+            std::iota(order.begin(), order.end(), 0);
+            const int top = std::min(nf, 12);
+            std::partial_sort(order.begin(), order.begin() + top, order.end(),
+                              [&](int a, int b) { return std::abs(du[a]) > std::abs(du[b]); });
+            for (int k = 0; k < top; ++k)
+              {
+                const int a = order[k];
+                std::cout << "    SolDiffTop |du|=" << std::abs(du[a]) << " u=" << D.u[a]
+                          << " at (" << D.pts[a][0] << "," << D.pts[a][1]
+                          << ") r=" << D.pts[a].norm() << std::endl;
+              }
+          }
+          std::vector<double>().swap(DeltaBuf);
+          std::vector<double>().swap(Dc.C); // coarse covariance no longer needed
+          std::vector<double>().swap(Dc.u);
+        }
+      MPI_Barrier(comm);
+    }
 }

@@ -104,7 +104,19 @@ public:
     const typename dealii::Triangulation<dim>::active_cell_iterator &cell_y)
     const;
 
+  // When true (default), pairs of quadrature points in attached cells (cells
+  // sharing a vertex) return 0 in the cell-aware evaluation. The H-matrix can
+  // only honour this in its dense blocks, since admissible blocks interpolate
+  // the plain kernel, so mpi_compute_density_values() sets it to false and
+  // removes the attached pairs exactly after the H-matrix product.
+  void
+  set_exclude_attached_cells(const bool exclude)
+  {
+    exclude_attached_cells = exclude;
+  }
+
 private:
   const std::shared_ptr<TestParameters<dim>> prm;
   VariableKernelFD<dim>                      kernel;
+  bool                                       exclude_attached_cells = true;
 };
