@@ -173,6 +173,57 @@ int main(int argc, char **argv)
                                                                                vec_ptr(piv_full), h2opus_handle);
     printf("Cholesky error norm = %e (abs = %e)\n", chol_err / norm, chol_err);
 
+    /////////////////////////////////////////////////////////////////////////////////////////////////////////
+    // Log-determinant validation (Section 5 hand-rolled TLR log-det)
+    //   logdet = 2 * sum over diagonal Cholesky tiles of sum log(diag).
+    // Reference: dense Cholesky (lapack_potrf) of the SAME matrix, obtained by
+    // expanding the saved pre-factorization copy.  Requires no padding
+    // (pn == n), i.e. n a multiple of block_size (true for the defaults).
+    /////////////////////////////////////////////////////////////////////////////////////////////////////////
+    {
+        if (pn != (int)n)
+        {
+            printf("[logdet] SKIPPED: padded dim pn=%d != n=%d; choose n divisible by block_size.\n", pn, (int)n);
+        }
+        else
+        {
+            // Reference dense log-det from the un-factored matrix.
+            std::vector<H2Opus_Real> Mp((size_t)n * n, 0);
+            expandTLRMatrix(original_matrix, vec_ptr(Mp));
+            int info = 0;
+            lapack_potrf<H2Opus_Real, H2OPUS_HWTYPE_CPU>(stream, n, vec_ptr(Mp), n, &info);
+            double logdet_ref = 0;
+            if (info != 0)
+            {
+                printf("[logdet] reference dense potrf failed (info=%d); matrix not SPD?\n", info);
+            }
+            else
+            {
+                for (int i = 0; i < (int)n; i++)
+                    logdet_ref += std::log(Mp[(size_t)i + (size_t)i * n]);
+                logdet_ref *= 2.0;
+
+                // Hand-rolled TLR log-det from the dense diagonal Cholesky tiles.
+                double logdet_tlr = 0;
+                for (int b = 0; b < tlr_matrix.n_block; b++)
+                {
+                    H2Opus_Real *Ld = tlr_matrix.diagonal_block_ptrs[b];
+                    const int    bs = tlr_matrix.block_size;
+                    for (int i = 0; i < bs; i++)
+                        if (b * bs + i < (int)n)
+                            logdet_tlr += std::log(Ld[i + i * bs]);
+                }
+                logdet_tlr *= 2.0;
+
+                double abserr = std::abs(logdet_ref - logdet_tlr);
+                double relerr = abserr / std::max(std::abs(logdet_ref), 1e-300);
+                printf("[logdet] reference (dense potrf) = %.12e\n", logdet_ref);
+                printf("[logdet] TLR (diagonal tiles)    = %.12e\n", logdet_tlr);
+                printf("[logdet] abs err = %.3e   rel err = %.3e\n", abserr, relerr);
+            }
+        }
+    }
+
     H2Opus_Real inv_norm =
         tlr_inverse_norm<H2Opus_Real, H2OPUS_HWTYPE_CPU>(tlr_matrix, vec_ptr(piv_full), h2opus_handle);
     printf("TLR Inverse Norm = %e\n", inv_norm);

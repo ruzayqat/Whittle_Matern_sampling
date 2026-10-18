@@ -29,21 +29,22 @@ RUN_SCRIPT="$SOLVER_DIR/run_covariance.sh"
 EXPORT_PRM="$SOLVER_DIR/resources/tests/mpi_ma_covariance.prm"
 
 DATADIR="$HERE/era5_data"
-WORKDIR="$HERE/era5_work"
-mkdir -p "$DATADIR" "$WORKDIR"
+WORKDIR="$HERE/era5_work_t2m"
+OBSDIR="$HERE/era5_data_t2m"      # preprocess outputs (kept separate from skt run)
+mkdir -p "$DATADIR" "$WORKDIR" "$OBSDIR"
 
-# Configuration (locked: 2023 skt, 6-hourly, 32 stations) --------------------
+# Configuration (2023 skt, 6-hourly, 64 stations) ---------------------------
 YEARS="2023"
-N_OBS=32
-N_CORES=8           # refinements=0 -> low DoFs; 8 cores
+N_OBS=64
+N_CORES=8           # refinements=0 mesh (~3524 DoFs) is too coarse for 16-way MPI (fractional CG NaNs); 8 ranks partition cleanly
 KAPPA=0.1
 S_BOUNDS="0.5 0.95"      # box bounds for s_land, s_water
-KAPPA_BOUNDS="0.01 0.2"  # box bounds for kappa (optimised, not gridded)
+KAPPA_BOUNDS="0.001 1.0" # box bounds for kappa (optimised, not gridded)
 RESTARTS=3               # optimiser restarts to guard against local optima
 REGION_KAPPA=1           # region-dependent kappa: estimate kappa_land & kappa_water (7-param model)
 REFINEMENTS=0
-VAR="skt"                # skin temperature
-HOURS="3 9 15"           # 6-hourly subsampling of the 3-hourly skt record
+VAR="t2m"                # 2 m air temperature
+HOURS="3 9 15"           # 6-hourly subsampling of the 3-hourly record
 NC="$DATADIR/era5_ma_instant_2023.nc"   # contains skt
 
 # 1. Download ERA5 t2m --------------------------------------------------------
@@ -73,7 +74,8 @@ echo "[3/4] Preprocessing ERA5 ($VAR) onto $N_OBS stations ..."
   --var "$VAR" \
   --hours $HOURS \
   --n-obs "$N_OBS" \
-  --outdir "$DATADIR"
+  --remove-spatial-mean \
+  --outdir "$OBSDIR"
 
 # 4. MLE recovery of (s_land, s_water, kappa) by numerical optimisation -------
 #    with region-dependent variance (mu) and a measurement-noise nugget.
@@ -83,9 +85,9 @@ if [[ "$REGION_KAPPA" == "1" ]]; then REGION_KAPPA_FLAG=(--region-kappa); fi
 "$PY" "$HERE/mle_inverse.py" \
   --solver "$SOLVER_BIN" \
   --mesh "$MESH" \
-  --obs-dofs "$DATADIR/obs_dof_indices.txt" \
-  --obs-coords "$DATADIR/obs_coords.txt" \
-  --replicates "$DATADIR/obs_replicates.npy" \
+  --obs-dofs "$OBSDIR/obs_dof_indices.txt" \
+  --obs-coords "$OBSDIR/obs_coords.txt" \
+  --replicates "$OBSDIR/obs_replicates.npy" \
   --s-bounds $S_BOUNDS \
   --kappa-bounds $KAPPA_BOUNDS \
   --refinements "$REFINEMENTS" \

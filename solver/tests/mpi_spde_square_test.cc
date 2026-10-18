@@ -11,6 +11,8 @@
 #include <deal.II/multigrid/multigrid.h>
 
 #include <deal.II/numerics/data_out.h>
+#include <deal.II/lac/solver_gmres.h>
+#include <deal.II/grid/cell_id_translator.h>
 #include <deal.II/numerics/vector_tools.h>
 
 #include <gsl/gsl_sf_bessel.h>
@@ -82,7 +84,14 @@ namespace
                        dsp,
                        mpi_communicator);
 
-    QGauss<dim>   quad(fe.degree + 1);
+    // Gauss rule of the cell type: QGauss on quadrilaterals, QGaussSimplex on triangles.
+    // (QGauss<dim> on simplex cells puts points outside the reference triangle with the
+    // weights of the unit square and gives a wrong, vertex-numbering-dependent mass matrix.)
+    // MASS_LEGACY_QGAUSS=1 restores the old rule for comparison.
+    const Quadrature<dim> quad =
+      std::getenv("MASS_LEGACY_QGAUSS") ?
+        Quadrature<dim>(QGauss<dim>(fe.degree + 1)) :
+        fe.reference_cell().template get_gauss_type_quadrature<dim>(fe.degree + 1);
     FEValues<dim> fe_v(mapping, fe, quad, update_values | update_JxW_values);
     FullMatrix<double> local_mass(fe.dofs_per_cell, fe.dofs_per_cell);
     std::vector<types::global_dof_index> local_dof_indices(fe.dofs_per_cell);
@@ -450,10 +459,27 @@ TEST(MPISquareTest, SolutionSelfConvergence)
                   });
                 }
 
-              solver.solve(operators[l],
-                           operators[l].get_solution(),
-                           operators[l].get_rhs(),
-                           preconditioner);
+              bool nested_hierarchy = true;
+              for (unsigned int k = min_level + 1; k <= l; ++k)
+                nested_hierarchy = nested_hierarchy && transfers.is_nested(k);
+              if (nested_hierarchy)
+                solver.solve(operators[l],
+                             operators[l].get_solution(),
+                             operators[l].get_rhs(),
+                             preconditioner);
+              else
+                {
+                  // non-nested (graded) hierarchy: V-cycle only approximately
+                  // symmetric, so use flexible GMRES instead of CG
+                  SolverFGMRES<VectorType> fgmres(
+                    solver_control,
+                    mem,
+                    typename SolverFGMRES<VectorType>::AdditionalData(50));
+                  fgmres.solve(operators[l],
+                               operators[l].get_solution(),
+                               operators[l].get_rhs(),
+                               preconditioner);
+                }
 
               solver_iterations[l] = solver_control.last_step();
             }
@@ -1300,4 +1326,137 @@ TEST(MPISquareTest, CovarianceSelfConvergence)
 
   if (rank == 0)
     std::cout << "CovarianceSelfConvergence done." << std::endl;
+}
+
+// ===========================================================================
+// Diagnostics: build grids + transfers only (no assembly) and check that the
+// nested prolongation reproduces a linear function exactly.
+//   MIN_LEVEL, MAX_LEVEL, PRM (basename in resources/tests)
+// ===========================================================================
+TEST(MPISquareTest, TransferDiagnostics)
+{
+  const unsigned int dim = 2;
+  const char *env_min = std::getenv("MIN_LEVEL");
+  const char *env_max = std::getenv("MAX_LEVEL");
+  const char *env_prm = std::getenv("PRM");
+  const unsigned int min_level = env_min ? std::atoi(env_min) : 2;
+  const unsigned int max_level = env_max ? std::atoi(env_max) : 4;
+  const std::string  prm_name  = env_prm ? env_prm : "mpi_spde_square_bump_test.prm";
+
+  auto prm = std::make_shared<TestParameters<dim>>();
+  prm->initialize(RESOURCE_DIR + ("/tests/" + prm_name),
+                  RESOURCE_DIR + std::string("/tests/used_transfer_diag.prm"));
+  MGLevelObject<MPIVariableOrder<dim>> operators(min_level, max_level, prm);
+  const auto        &mpi_comm = operators[max_level].get_mpi_communicator();
+  const unsigned int rank     = Utilities::MPI::this_mpi_process(mpi_comm);
+  const unsigned int n_ranks  = Utilities::MPI::n_mpi_processes(mpi_comm);
+
+  for (int l = max_level; l >= static_cast<int>(min_level); --l)
+    {
+      prm->triangulation_parameters.n_global_refinements = l;
+      operators[l].make_grid();
+      operators[l].setup_system();
+      if (rank == 0)
+        std::cout << "  level " << l << " ndofs=" << operators[l].get_dof_handler().n_dofs() << std::endl;
+    }
+
+  // constraint consistency: owned constrained DoFs vs owned DoFs touching a visible exterior cell
+  for (unsigned int l = min_level; l <= max_level; ++l)
+    {
+      const auto &dh = operators[l].get_dof_handler();
+      const auto &owned = operators[l].get_locally_owned_dofs();
+      const auto &cst = operators[l].get_constraints();
+      std::vector<bool> touch(owned.n_elements(), false);
+      unsigned int n_ext_owned = 0, n_ext_ghost = 0, n_art = 0;
+      for (const auto &c : dh.active_cell_iterators())
+        {
+          if (c->is_artificial()) { ++n_art; continue; }
+          if (c->material_id() == 1)
+            {
+              if (c->is_locally_owned()) ++n_ext_owned; else ++n_ext_ghost;
+              std::vector<types::global_dof_index> idx(dh.get_fe().dofs_per_cell);
+              c->get_dof_indices(idx);
+              for (auto i : idx) if (owned.is_element(i)) touch[owned.index_within_set(i)] = true;
+            }
+        }
+      unsigned int n_cst = 0, n_touch = 0, n_cst_not_touch = 0, n_touch_not_cst = 0;
+      for (const auto i : owned)
+        {
+          const bool c1 = cst.is_constrained(i), t1 = touch[owned.index_within_set(i)];
+          n_cst += c1; n_touch += t1; n_cst_not_touch += (c1 && !t1); n_touch_not_cst += (t1 && !c1);
+        }
+      const unsigned int g_cst = Utilities::MPI::sum(n_cst, mpi_comm), g_touch = Utilities::MPI::sum(n_touch, mpi_comm),
+        g_cnt = Utilities::MPI::sum(n_cst_not_touch, mpi_comm), g_tnc = Utilities::MPI::sum(n_touch_not_cst, mpi_comm),
+        g_eo = Utilities::MPI::sum(n_ext_owned, mpi_comm), g_eg = Utilities::MPI::sum(n_ext_ghost, mpi_comm),
+        g_art = Utilities::MPI::sum(n_art, mpi_comm);
+      if (rank == 0) std::cout << "  level " << l << ": owned DoFs constrained " << g_cst
+                               << ", touching exterior " << g_touch
+                               << ", constrained-but-not-touching " << g_cnt
+                               << ", touching-but-not-constrained " << g_tnc
+                               << " | exterior cells owned " << g_eo << " ghost " << g_eg
+                               << " artificial cells " << g_art << std::endl;
+    }
+
+  // count locally owned fine cells whose parent is absent from this rank's coarse triangulation
+  for (unsigned int l = min_level; l < max_level; ++l)
+    {
+      const auto &coarse_tria = operators[l].get_dof_handler().get_triangulation();
+      const auto &fine_dh     = operators[l + 1].get_dof_handler();
+      internal::CellIDTranslator<dim> tr(fine_dh.get_triangulation().n_global_coarse_cells(),
+                                         fine_dh.get_triangulation().n_global_levels());
+      unsigned int missing = 0, total = 0;
+      for (const auto &c : fine_dh.active_cell_iterators())
+        if (c->is_locally_owned() && c->material_id() != 1)
+          {
+            ++total;
+            const auto id = tr.to_cell_id(tr.translate(c->parent()));
+            if (!coarse_tria.contains_cell(id))
+              ++missing;
+          }
+      const unsigned int gm = Utilities::MPI::sum(missing, mpi_comm);
+      const unsigned int mx = Utilities::MPI::max(missing, mpi_comm);
+      if (rank == 0)
+        std::cout << "  levels " << l << "->" << l + 1 << ": owned fine cells with parent absent on their rank: total "
+                  << gm << " (max per rank " << mx << ") with " << n_ranks << " ranks" << std::endl;
+    }
+
+  MGSimplexNestedTransfer<dim> transfers;
+  transfers.build(operators);
+if (rank == 0) std::cout << "  nested transfer built" << std::endl;
+
+  // exactness on a linear function, restricted to rows that carry entries
+  ScalarFunctionFromFunctionObject<dim> lin(
+    [](const Point<dim> &p) { return 1.0 + 2.0 * p[0] + 3.0 * p[1]; });
+  for (unsigned int l = min_level + 1; l <= max_level; ++l)
+    {
+      TrilinosWrappers::MPI::Vector src(operators[l - 1].get_locally_owned_dofs(), mpi_comm);
+      TrilinosWrappers::MPI::Vector ones(operators[l - 1].get_locally_owned_dofs(), mpi_comm);
+      TrilinosWrappers::MPI::Vector ref(operators[l].get_locally_owned_dofs(), mpi_comm);
+      TrilinosWrappers::MPI::Vector dst(operators[l].get_locally_owned_dofs(), mpi_comm);
+      TrilinosWrappers::MPI::Vector mask(operators[l].get_locally_owned_dofs(), mpi_comm);
+      VectorTools::interpolate(operators[l - 1].get_fe_mapping(), operators[l - 1].get_dof_handler(), lin, src);
+      VectorTools::interpolate(operators[l].get_fe_mapping(), operators[l].get_dof_handler(), lin, ref);
+      ones = 1.0;
+      transfers.prolongate(l, dst, src);
+      transfers.prolongate(l, mask, ones);
+      std::map<types::global_dof_index, Point<dim>> sp;
+      DoFTools::map_dofs_to_support_points(operators[l].get_fe_mapping(), operators[l].get_dof_handler(), sp);
+      const auto &fc = operators[l].get_constraints();
+      double err = 0.0; unsigned int n_rows = 0;
+      for (const auto i : operators[l].get_locally_owned_dofs())
+        if (std::abs(mask[i]) > 0.5)
+          {
+            ++n_rows; err = std::max(err, std::abs(dst[i] - ref[i]));
+            if (std::abs(dst[i] - ref[i]) > 1e-8)
+              std::cout << "    [rank " << rank << "] bad row dof " << i << " at " << sp[i]
+                        << " constrained=" << fc.is_constrained(i) << " Pf=" << dst[i]
+                        << " f=" << ref[i] << " P1=" << mask[i] << std::endl;
+          }
+      err = Utilities::MPI::max(err, mpi_comm);
+      n_rows = Utilities::MPI::sum(n_rows, mpi_comm);
+      if (rank == 0)
+        std::cout << "  prolongation " << l - 1 << "->" << l << ": rows with entries " << n_rows
+                  << ", max |P f - f| on linear f = " << std::scientific << err << std::endl;
+      EXPECT_LT(err, 1e-10);
+    }
 }

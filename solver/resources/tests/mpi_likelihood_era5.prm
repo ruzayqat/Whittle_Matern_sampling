@@ -1,0 +1,126 @@
+set deal.II verbose level = 0
+
+subsection CG Solver Settings
+  set Absolute tolerance = 1e-10
+  set Max iterations     = 10000
+  set Relevant tolerance = 0.0001
+  set Solver type        = cg
+  set Precondition type  = identity
+  set Print iterations   = false
+end
+
+subsection Constants
+  set kappa = 1
+  set tau   = 1
+end
+
+subsection Multigrid Settings
+  set Min level                         = 3
+  set Max level                         = 4
+  set Coarse solver absolute tolerance  = 1e-13
+  set Coarse solver maximum iteration   = 10000
+  set Coarse solver relative tolerance  = 0.0001
+  set Coarse solver type                = cg
+  set Multigrid smoother parameter      = 1.0
+  set Multigrid smoother n steps        = 15
+  set Multigrid cycle type              = v_cycle
+end
+
+subsection Diffusion Function
+  set Function constants  =
+  set Function expression = 1.0
+  set Variable names      = x,y,t
+end
+
+subsection Coefficient Function
+  set Function constants  = s = 0.3, dim = 2
+  set Function expression = 1
+  set Variable names      = x,y,t
+end
+
+subsection Fractional Order Range Settings
+  set Max order = 0.9
+  # d=2: nu = 2s - d/2 > 0 requires s > d/4 = 0.5, so the order floor is 0.5.
+  set Min order = 0.5
+end
+
+subsection Fractional Power Function
+  set Function constants  =
+  set Function expression = 0.7
+  set Variable names      = x,y,t
+end
+
+# 4-region land/water scheme: {1,3} = land -> s_land, {2,4} = water -> s_water
+set Fractional power user_index list = 1, 2, 3, 4
+
+# interior land (MA + NH/RI)
+subsection Fractional Power Function user_index 1
+  set Function constants  =
+  set Function expression = 0.7
+  set Variable names      = x,y,t
+end
+
+# interior water (s must exceed d/4 = 0.5 for a valid Matern field in d=2)
+subsection Fractional Power Function user_index 2
+  set Function constants  =
+  set Function expression = 0.6
+  set Variable names      = x,y,t
+end
+
+# exterior land
+subsection Fractional Power Function user_index 3
+  set Function constants  =
+  set Function expression = 0.7
+  set Variable names      = x,y,t
+end
+
+# exterior water (s must exceed d/4 = 0.5 for a valid Matern field in d=2)
+subsection Fractional Power Function user_index 4
+  set Function constants  =
+  set Function expression = 0.6
+  set Variable names      = x,y,t
+end
+
+subsection Right Hand Side Function
+  set Function constants  =
+  set Function expression = 0
+  set Variable names      = x,y,t
+end
+
+subsection Quadrature Settings
+  set Quadrature order for far field = 1
+  set Quadrature order for near field xi = 3
+  set Quadrature order for near field eta = 7
+end
+
+subsection Triangulation settings
+  set Boundary mapping degree      = 1
+  set Number of global refinements = 0
+  set Domain type                  = vtk
+  set Domain mesh file             = /home/ruzayqhm/code_Wnyu_sampling/solver/resources/gmsh/ma_domain.vtk
+  set Nonlocal boundary condition  = false
+  set Domain size                  = 1
+end
+
+subsection HMatrix Settings
+  set Leaf size = 64
+  set Admissiblility parameter = 1.
+  set N interpolation points = 10
+end
+
+subsection Fast Multiple Method Settings
+  set N interpolation points = 10
+  set Number of bodies per each leaf = 64
+  set Admissiblility parameter = 1.
+end
+
+subsection Constant Order Parameters
+  set Sinc quadrature spacing = 0.5
+  set Order                   = 0.5
+end
+
+subsection Covariance Settings
+  set Observation noise sigma = 0.1
+  set Dof support points file = dof_support_points_era5.txt
+  set Likelihood output file  = loglik_era5.txt
+end

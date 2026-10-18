@@ -164,7 +164,9 @@ TEST(RandomTest, CheckCovarianceConvergence)
   far_field_constraints.condense(ff_dsp);
 
 
-  QGauss<dim>        quad(fe.degree + 1);
+  // Gauss rule of the cell type (QGaussSimplex on triangles)
+  const Quadrature<dim> quad =
+    fe.reference_cell().template get_gauss_type_quadrature<dim>(fe.degree + 1);
   FEValues<dim>      fe_v(mapping,
                      fe,
                      quad,
@@ -747,7 +749,9 @@ TEST(RandomTest, RunVariableOrderCovariance)
   far_field_constraints.condense(ff_dsp);
 
 
-  QGauss<dim>        quad(fe.degree + 1);
+  // Gauss rule of the cell type (QGaussSimplex on triangles)
+  const Quadrature<dim> quad =
+    fe.reference_cell().template get_gauss_type_quadrature<dim>(fe.degree + 1);
   FEValues<dim>      fe_v(mapping, fe, quad, update_values | update_JxW_values);
   FullMatrix<double> local_mass_matrix(fe.dofs_per_cell, fe.dofs_per_cell);
   std::vector<types::global_dof_index> local_dof_indices(fe.dofs_per_cell);
@@ -896,7 +900,9 @@ TEST(RandomTest, RunBumpOrderCovariance)
   far_field_constraints.condense(ff_dsp);
 
 
-  QGauss<dim>        quad(fe.degree + 1);
+  // Gauss rule of the cell type (QGaussSimplex on triangles)
+  const Quadrature<dim> quad =
+    fe.reference_cell().template get_gauss_type_quadrature<dim>(fe.degree + 1);
   FEValues<dim>      fe_v(mapping, fe, quad, update_values | update_JxW_values);
   FullMatrix<double> local_mass_matrix(fe.dofs_per_cell, fe.dofs_per_cell);
   std::vector<types::global_dof_index> local_dof_indices(fe.dofs_per_cell);
@@ -1138,7 +1144,9 @@ TEST(RandomTest, CheckConstOrderWeakConvergence)
                                              locally_relevant_dofs);
   far_field_constraints.condense(ff_dsp);
 
-  QGauss<dim>        quad(fe.degree + 1);
+  // Gauss rule of the cell type (QGaussSimplex on triangles)
+  const Quadrature<dim> quad =
+    fe.reference_cell().template get_gauss_type_quadrature<dim>(fe.degree + 1);
   FEValues<dim>      fe_v(mapping, fe, quad, update_values | update_JxW_values);
   FullMatrix<double> local_mass_matrix(fe.dofs_per_cell, fe.dofs_per_cell);
   std::vector<types::global_dof_index> local_dof_indices(fe.dofs_per_cell);

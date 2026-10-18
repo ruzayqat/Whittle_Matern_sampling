@@ -349,6 +349,58 @@ namespace dealii
           GridGenerator::convert_hypercube_to_simplex_mesh(tria_quad,
                                                            tria_serial);
         }
+      else if (prm->triangulation_parameters.domain_type == "nested_disk")
+        {
+          // Synthetic two-region nested-disk domain for MLE validation.
+          // With R = domain_size and fixed radii r1 < r2 < R:
+          //   r < r1        : interior region A -> user_index 1, material_id 0
+          //   r1 <= r < r2  : interior region B -> user_index 2, material_id 0
+          //   r >= r2       : exterior buffer   -> user_index 3, material_id 1
+          // The two interior regions carry distinct (s, kappa) via the
+          // per-user_index shape overrides; the exterior buffer (region 3) is
+          // the absorbing collar and is tied to region B's parameters by the
+          // driver.  Observations live only in the interior (material_id 0).
+          GridGenerator::hyper_ball_balanced(tria_quad,
+                                             Point<dim>(),
+                                             domain_size);
+          tria_quad.refine_global(
+            prm->triangulation_parameters.n_global_refinements);
+          for (const auto &cell : tria_quad.active_cell_iterators())
+            {
+              cell->set_manifold_id(numbers::flat_manifold_id);
+              for (auto &face : cell->face_iterators())
+                face->set_manifold_id(numbers::flat_manifold_id);
+            }
+          GridGenerator::convert_hypercube_to_simplex_mesh(tria_quad,
+                                                           tria_serial);
+          const double r1 = 0.40 * domain_size;
+          const double r2 = 0.72 * domain_size;
+          for (auto &cell : tria_serial.active_cell_iterators())
+            {
+              const double r = cell->center().norm();
+              if (r < r1)
+                {
+                  cell->set_user_index(1);
+                  cell->set_material_id(0);
+                }
+              else if (r < r2)
+                {
+                  cell->set_user_index(2);
+                  cell->set_material_id(0);
+                }
+              else
+                {
+                  cell->set_user_index(3);
+                  cell->set_material_id(1);
+                }
+            }
+          if (Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0)
+            {
+              std::ofstream out("grid_nested.vtk");
+              GridOut       grid_out;
+              grid_out.write_vtk(tria_serial, out);
+            }
+        }
       else if (prm->triangulation_parameters.domain_type == "l-shaped")
         {
           GridGenerator::hyper_cube(tria_quad,
