@@ -11,6 +11,7 @@ set(_tests
 	mg_tools_test.cc
 	quadrature_test.cc
 	variable_kernel_test.cc
+	gmsh_graded_rectangle_test.cc
 )
 set(_source_tests 
 	${_main}
@@ -24,6 +25,7 @@ set(_mpi_tests
 	mpi_convergence_test.cc
 	mpi_random_test.cc
 	mpi_ma_test.cc
+	mpi_concentric_test.cc
 	mpi_spde_square_test.cc
 	mpi_spde_line_cov_test.cc
 )

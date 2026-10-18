@@ -23,6 +23,7 @@
 #include <deal.II/lac/dynamic_sparsity_pattern.h>
 #include <deal.II/lac/full_matrix.h>
 #include <deal.II/lac/solver_gmres.h>
+#include <deal.II/lac/solver_minres.h>
 #include <deal.II/lac/sparsity_tools.h>
 #include <deal.II/lac/trilinos_vector.h>
 #include <deal.II/base/tensor.h>
@@ -108,6 +109,31 @@ MPIVariableOrder<dim>::make_grid()
 {
   pcout << "   make grid ...\n";
   timer.enter_subsection("Make grid");
+
+  if (prm->triangulation_parameters.domain_type == "graded_square" && 
+      Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
+    GridTools::generate_gmsh_graded_square(
+      prm->triangulation_parameters.domain_size,
+      prm->triangulation_parameters.mesh_grading_varsigma,
+      prm->triangulation_parameters.n_global_refinements);
+
+  if (prm->triangulation_parameters.domain_type == "graded_disk" &&
+      Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
+    GridTools::generate_gmsh_graded_disk_in_square(
+      prm->triangulation_parameters.domain_size,
+      prm->triangulation_parameters.mesh_grading_varsigma,
+      prm->triangulation_parameters.n_global_refinements);
+
+
+  if (prm->triangulation_parameters.domain_type == "graded_rectangle" && 
+      Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
+    GridTools::write_graded_rectangle_msh(
+      "graded_rectangle.msh",
+      prm->triangulation_parameters.domain_size,
+      prm->triangulation_parameters.mesh_grading_varsigma,
+      prm->triangulation_parameters.n_global_refinements);
+
+  MPI_Barrier(mpi_communicator);
 
   GridTools::serial_grid_generator<dim>(serial_triangulation, prm);
   H2OpusWrappers::serial_grid_partitioner<dim>(serial_triangulation,
@@ -367,6 +393,15 @@ MPIVariableOrder<dim>::setup_system()
   DoFRenumbering::cell_wise(serial_dof_handler, cell_order);
 
 
+
+  if (prm->triangulation_parameters.domain_type == "graded_rectangle" && 
+      Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
+    GridTools::write_graded_rectangle_msh(
+      "graded_rectangle.msh",
+      prm->triangulation_parameters.domain_size,
+      prm->triangulation_parameters.mesh_grading_varsigma,
+      prm->triangulation_parameters.n_global_refinements);
+
   MPI_Barrier(mpi_communicator);
 
   for (auto cell : dof_handler.active_cell_iterators())
@@ -417,6 +452,15 @@ MPIVariableOrder<dim>::setup_system()
   //     unsigned int ind       = (unsigned int)map_vector[i];
   //     vertex_to_dof_map[ind] = i;
   //   }
+
+  if (prm->triangulation_parameters.domain_type == "graded_rectangle" && 
+      Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
+    GridTools::write_graded_rectangle_msh(
+      "graded_rectangle.msh",
+      prm->triangulation_parameters.domain_size,
+      prm->triangulation_parameters.mesh_grading_varsigma,
+      prm->triangulation_parameters.n_global_refinements);
+
   MPI_Barrier(mpi_communicator);
   timer.leave_subsection();
 }
@@ -769,6 +813,15 @@ MPIVariableOrder<dim>::assemble_system()
   near_field_matrix.compress(VectorOperation::add);
   pcout << "NEAR FIELD NORM: " << near_field_matrix.frobenius_norm()
         << std::endl;
+
+  if (prm->triangulation_parameters.domain_type == "graded_rectangle" && 
+      Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
+    GridTools::write_graded_rectangle_msh(
+      "graded_rectangle.msh",
+      prm->triangulation_parameters.domain_size,
+      prm->triangulation_parameters.mesh_grading_varsigma,
+      prm->triangulation_parameters.n_global_refinements);
+
   // MPI_Barrier(mpi_communicator);
   timer.leave_subsection();
 
@@ -848,6 +901,15 @@ MPIVariableOrder<dim>::assemble_system()
 
   generateCompressedBasisTreeStructure(hmatrix, complete_tree, handle);
 
+
+  if (prm->triangulation_parameters.domain_type == "graded_rectangle" && 
+      Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
+    GridTools::write_graded_rectangle_msh(
+      "graded_rectangle.msh",
+      prm->triangulation_parameters.domain_size,
+      prm->triangulation_parameters.mesh_grading_varsigma,
+      prm->triangulation_parameters.n_global_refinements);
+
   MPI_Barrier(mpi_communicator);
   run_time += MPI_Wtime();
   pcout << "Hmatrix constructed in " << run_time << "s" << std::endl;
@@ -872,6 +934,15 @@ MPIVariableOrder<dim>::assemble_system()
                                                              handle);
   pcout << "HMATRIX NORM: " << hmatrix_norm << std::endl;
   h2opusDestroyDistributedHandle(handle);
+
+
+  if (prm->triangulation_parameters.domain_type == "graded_rectangle" && 
+      Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
+    GridTools::write_graded_rectangle_msh(
+      "graded_rectangle.msh",
+      prm->triangulation_parameters.domain_size,
+      prm->triangulation_parameters.mesh_grading_varsigma,
+      prm->triangulation_parameters.n_global_refinements);
 
   MPI_Barrier(mpi_communicator);
 
@@ -905,6 +976,15 @@ MPIVariableOrder<dim>::mpi_compute_density_values()
 {
   unsigned int rank = Utilities::MPI::this_mpi_process(mpi_communicator);
   // H-matrix for quadrature points
+
+  if (prm->triangulation_parameters.domain_type == "graded_rectangle" && 
+      Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
+    GridTools::write_graded_rectangle_msh(
+      "graded_rectangle.msh",
+      prm->triangulation_parameters.domain_size,
+      prm->triangulation_parameters.mesh_grading_varsigma,
+      prm->triangulation_parameters.n_global_refinements);
+
   MPI_Barrier(mpi_communicator);
 
   MPI_Comm subcommunicator;
@@ -1061,6 +1141,15 @@ MPIVariableOrder<dim>::mpi_compute_density_values()
     handle);
   generateCompressedBasisTreeStructure(quadhmatrix, complete_tree, handle);
 
+
+  if (prm->triangulation_parameters.domain_type == "graded_rectangle" && 
+      Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
+    GridTools::write_graded_rectangle_msh(
+      "graded_rectangle.msh",
+      prm->triangulation_parameters.domain_size,
+      prm->triangulation_parameters.mesh_grading_varsigma,
+      prm->triangulation_parameters.n_global_refinements);
+
   MPI_Barrier(mpi_communicator);
   run_time += MPI_Wtime();
   pcout << "Hmatrix constructed in " << run_time << "s" << std::endl;
@@ -1104,9 +1193,28 @@ MPIVariableOrder<dim>::mpi_compute_density_values()
   const auto  &local_index_map = quadhmatrix.basis_tree.basis_branch.index_map;
   unsigned int nl              = local_index_map.size();
 
+  // DENSITY_EXCLUDE_BUFFER=1: quadrature points of buffer cells (material 1) carry no
+  // weight in the density, since the complement matrix already integrates the kernel
+  // analytically over everything outside the disk (diagnostic switch).
+  const bool        exclude_buffer = std::getenv("DENSITY_EXCLUDE_BUFFER") != nullptr;
+  std::vector<char> buffer_cell(serial_triangulation.n_active_cells(), 0);
+  {
+    unsigned int c = 0, n_buffer = 0;
+    for (const auto &cell : serial_triangulation.active_cell_iterators())
+      {
+        buffer_cell[c] = (cell->material_id() == 1);
+        n_buffer += buffer_cell[c];
+        ++c;
+      }
+    pcout << "   density: buffer cells " << (exclude_buffer ? "excluded" : "included")
+          << " (" << n_buffer << " of " << c << " serial cells)" << std::endl;
+  }
   thrust::host_vector<H2Opus_Real> x(nl), y(nl, 0);
   for (size_t i = 0; i < nl; i++)
-    x[i] = point_cloud.get_quadrature_weight(local_index_map[i]);
+    x[i] = (exclude_buffer &&
+            buffer_cell[local_index_map[i] / quadrature_formula.size()]) ?
+             0.0 :
+             point_cloud.get_quadrature_weight(local_index_map[i]);
 
   distributed_hgemv(
     1.0, quadhmatrix, vec_ptr(x), nl, 0.0, vec_ptr(y), nl, 1, handle);
@@ -1154,7 +1262,9 @@ MPIVariableOrder<dim>::mpi_compute_density_values()
       return p;
     };
     const auto weight_of = [&](const unsigned int g) {
-      return quad_points_and_weights[g * (dim + 1) + dim];
+      return (exclude_buffer && buffer_cell[g / q_size]) ?
+               0.0 :
+               quad_points_and_weights[g * (dim + 1) + dim];
     };
     VariableKernelFD<dim> kernel(prm);
     const auto            kernel_at = [&](const unsigned int g,
@@ -1450,6 +1560,15 @@ MPIVariableOrder<dim>::output_results(const std::string &filename,
 
   // const unsigned int rank =
   // Utilities::MPI::this_mpi_process(mpi_communicator);
+
+  if (prm->triangulation_parameters.domain_type == "graded_rectangle" && 
+      Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
+    GridTools::write_graded_rectangle_msh(
+      "graded_rectangle.msh",
+      prm->triangulation_parameters.domain_size,
+      prm->triangulation_parameters.mesh_grading_varsigma,
+      prm->triangulation_parameters.n_global_refinements);
+
   // MPI_Barrier(mpi_communicator);
 
   // for (auto cell : dof_handler.active_cell_iterators())
@@ -1562,7 +1681,9 @@ MPIVariableOrder<dim>::solve()
   SolverControl     solver_control(prm->solver_parameters.maxiter,
                                prm->solver_parameters.abstol);
   const std::string solver_name =
-    (prm->solver_parameters.solver_type == "gmres" ? "GMRES" : "CG");
+    (prm->solver_parameters.solver_type == "gmres" ?
+       "GMRES" :
+       (prm->solver_parameters.solver_type == "minres" ? "MINRES" : "CG"));
 
   pcout << "   solve with " << solver_name
         << " preconditioner=" << prm->solver_parameters.precondition_type
@@ -1679,8 +1800,64 @@ MPIVariableOrder<dim>::solve()
           solver.solve(*this, solution, rhs, jacobi);
         }
     }
+  else if (prm->solver_parameters.solver_type == "minres")
+    {
+      SolverMinRes<TrilinosWrappers::MPI::Vector> solver(solver_control);
+
+      if (prm->solver_parameters.print_iterations)
+        solver.connect([&](const unsigned int iteration,
+                           const double       check_value,
+                           const TrilinosWrappers::MPI::Vector &) {
+          pcout << "MINRES iterate " << iteration << ": " << check_value
+                << std::endl;
+          return SolverControl::success;
+        });
+
+      if (prm->solver_parameters.precondition_type == "identity" ||
+          prm->solver_parameters.precondition_type == "all")
+        {
+          solution = 0;
+          solver.solve(*this, solution, rhs, PreconditionIdentity());
+        }
+      if (prm->solver_parameters.precondition_type == "sparse" ||
+          prm->solver_parameters.precondition_type == "all")
+        {
+          solution = 0;
+
+          TrilinosWrappers::SparseMatrix nf_plus_ff;
+          nf_plus_ff.copy_from(near_field_matrix);
+          nf_plus_ff.add(1.0, far_field_matrix);
+
+          PreconditionIdentity precon;
+          InverseMatrix        nf_plus_ff_inverse(nf_plus_ff, precon);
+
+          solver.solve(*this, solution, rhs, nf_plus_ff_inverse);
+        }
+      if (prm->solver_parameters.precondition_type == "constant" ||
+          prm->solver_parameters.precondition_type == "all")
+        {
+          solution = 0;
+
+          InverseSpectralFractionalLaplacian<dim> preconditioner(
+            prm, prm->constant_order_parameters.order);
+          preconditioner.initialize(*this);
+          solver.solve(*this, solution, rhs, preconditioner);
+        }
+      if (prm->solver_parameters.precondition_type == "jacobi" ||
+          prm->solver_parameters.precondition_type == "all")
+        {
+          solution = 0;
+
+          VOJacobi<MPIVariableOrder<dim>>                          jacobi;
+          typename VOJacobi<MPIVariableOrder<dim>>::AdditionalData data(
+            prm->multigrid_parameters.smoother_parameter);
+          jacobi.initialize(*this, data);
+          solver.solve(*this, solution, rhs, jacobi);
+        }
+    }
   else
-    AssertThrow(false, ExcMessage("Unsupported solver type. Use cg or gmres."));
+    AssertThrow(false,
+                ExcMessage("Unsupported solver type. Use cg, gmres or minres."));
 
   pcout << "   " << solver_name << " finished at step "
         << solver_control.last_step() << " with residual "
@@ -3692,7 +3869,9 @@ MGSimplexNestedTransfer<dim>::build(
         (fine_tria.n_global_coarse_cells() ==
          coarse_tria.n_global_coarse_cells()) &&
         (fine_tria.n_global_levels() == coarse_tria.n_global_levels() + 1);
-      // (graded meshes are regenerated per level: different coarse cells => non-nested)
+      const auto prm = fine_op.get_parameters();
+      if (prm->triangulation_parameters.use_graded_mesh)
+        nested = false;
 
       std::shared_ptr<MGTwoLevelTransferBase<DVec>> t;
       if (nested)

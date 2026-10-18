@@ -1,7 +1,7 @@
-# Listing of Parameters
-# ---------------------
-set deal.II verbose level = 0
+# Square domain with piecewise-constant s(x)
+# s_left=0.55, s_right=0.9, kappa=0.7
 
+set deal.II verbose level = 0
 
 subsection CG Solver Settings
   set Absolute tolerance = 1e-10
@@ -13,10 +13,9 @@ subsection CG Solver Settings
 end
 
 subsection Constants
-  set kappa = 1
+  set kappa = 0.7
   set tau   = 1
 end
-
 
 subsection Multigrid Settings
   set Min level                         = 3
@@ -30,39 +29,30 @@ subsection Multigrid Settings
   set Multigrid cycle type              = v_cycle
 end
 
-
 subsection Diffusion Function
-  set Function constants  =
   set Function expression = 1.0
   set Variable names      = x,y,t
 end
 
 subsection Coefficient Function
-  set Function constants  = s = 0.3, dim = 2
   set Function expression = 1
   set Variable names      = x,y,t
 end
 
-
 subsection Fractional Order Range Settings
-  set Max order = 0.75
-  set Min order = 0.75
+  set Max order = 0.9
+  set Min order = 0.55
 end
 
-# Constant fractional power: s = 0.75 everywhere
 subsection Fractional Power Function
-  set Function constants  =
-  set Function expression = 0.75
+  set Function expression = x>0?0.9:0.55
   set Variable names      = x,y,t
 end
 
-#this won't be used when white noise is rhs
 subsection Right Hand Side Function
-  set Function constants  =
-  set Function expression = if(sqrt(x^2+y^2)<0.5,1.,0)
+  set Function expression = if(sqrt(x^2+y^2)<1.,1.,0)
   set Variable names      = x,y,t
 end
-
 
 subsection Quadrature Settings
   set Quadrature order for far field = 4
@@ -70,30 +60,10 @@ subsection Quadrature Settings
   set Quadrature order for near field eta = 13
 end
 
-
 subsection Triangulation settings
   set Boundary mapping degree      = 1
-  set Number of global refinements = 1
+  set Number of global refinements = 2
   set Domain type                  = cube
   set Nonlocal boundary condition  = false
   set Domain size                  = 0.5
-end
-
-
-subsection HMatrix Settings
-  set Leaf size = 64
-  set Admissiblility parameter = 1.
-  set N interpolation points = 8
-end
-
-
-subsection Fast Multiple Method Settings
-  set N interpolation points = 8
-  set Number of bodies per each leaf = 64
-  set Admissiblility parameter = 1.
-end
-
-subsection Constant Order Parameters
-  set Sinc quadrature spacing = 0.5
-  set Order                   = 0.5
 end

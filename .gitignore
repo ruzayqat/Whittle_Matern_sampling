@@ -1,9 +1,18 @@
+.DS_Store
 build/
 .vscode/
 build_xcode/
 new-model.yaml
 thrust/.DS_Store
 h2opus/.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb_checkpoints/
 
 # Generated runtime/postprocessing artifacts
 solution_*.vtu
@@ -17,4 +26,12 @@ solver/resources/latex/mpi_grid_*.pvtu
 solver/resources/latex/*.synctex.gz
 solver/resources/latex/*_line.csv
 solver/resources/latex/*_line.png
+solver/resources/latex/*.aux
+solver/resources/latex/*.fdb_latexmk
+solver/resources/latex/*.fls
+solver/resources/latex/*.log
+solver/resources/latex/output_files/
+solver/resources/latex/output_results/
 solver/resources/latex/*_sol_conv.png
+.cache/
+.claude/

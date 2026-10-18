@@ -53,9 +53,14 @@ def read_data(path: str) -> List[Tuple[float, float, float, float]]:
     return rows
 
 
+DIM = 2  # spatial dimension; rate = log(e_c/e_f) / ((1/DIM)*log(N_f/N_c))
+
+
 def compute_rates(ndofs_list: List[float], error_list: List[float]) -> List[Tuple[float, float, float]]:
     """
-    Compute pairwise convergence rates.
+    Compute pairwise h-based convergence rates:
+      rate = log(e_c/e_f) / ((1/DIM) * log(N_f/N_c))
+    where DIM=2, so error ~ h^rate and h ~ N^{-1/DIM}.
     Returns list of (n_mid, e_mid, rate).
     """
     out: List[Tuple[float, float, float]] = []
@@ -64,7 +69,7 @@ def compute_rates(ndofs_list: List[float], error_list: List[float]) -> List[Tupl
         n2, e2 = ndofs_list[i + 1], error_list[i + 1]
         if n2 <= n1 or e1 <= 0.0 or e2 <= 0.0:
             continue
-        rate = math.log(e1 / e2) / math.log(n2 / n1)
+        rate = math.log(e1 / e2) / ((1.0 / DIM) * math.log(n2 / n1))
         n_mid = math.sqrt(n1 * n2)
         e_mid = math.sqrt(e1 * e2)
         out.append((n_mid, e_mid, rate))
