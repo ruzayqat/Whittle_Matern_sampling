@@ -300,6 +300,16 @@ VariableQuadFD<dim>::operator()(
   const Point<dim>                                        &py,
   const typename Triangulation<dim>::active_cell_iterator &cell_y) const
 {
+  if (!exclude_attached_cells)
+    {
+      // plain kernel, consistent with the interpolated admissible blocks
+      const double dist_px_py = px.distance(py);
+      return dist_px_py != 0 ? kernel.kernel_value(px,
+                                                   py,
+                                                   cell_x->user_index(),
+                                                   cell_y->user_index()) :
+                               0;
+    }
   if (GridTools::is_two_cells_attached<dim>(cell_x, cell_y) == false)
     {
       const double dist_px_py = px.distance(py);

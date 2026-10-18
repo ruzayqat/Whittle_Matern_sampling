@@ -113,6 +113,7 @@ template <class T> class TLRMatGen
 // Generate 1, 2, and 3D point grids
 template <typename T> void generate1DGrid(PointCloud<T> &pt_cloud, int grid_x, T min_x, T max_x)
 {
+    pt_cloud.resize(1, grid_x);
     T hx = (max_x - min_x) / (grid_x - 1);
     for (int i = 0; i < grid_x; i++)
         pt_cloud.pts[0][i] = min_x + i * hx;
@@ -121,6 +122,7 @@ template <typename T> void generate1DGrid(PointCloud<T> &pt_cloud, int grid_x, T
 template <typename T>
 void generate2DGrid(PointCloud<T> &pt_cloud, int grid_x, int grid_y, T min_x, T max_x, T min_y, T max_y)
 {
+    pt_cloud.resize(2, (size_t)grid_x * (size_t)grid_y);
     T hx = (max_x - min_x) / (grid_x - 1);
     T hy = (max_y - min_y) / (grid_y - 1);
 
@@ -136,6 +138,7 @@ void generate2DGrid(PointCloud<T> &pt_cloud, int grid_x, int grid_y, T min_x, T 
 
 template <typename T> void generate2DRandomPointCloud(PointCloud<T> &pt_cloud, int num_points, const T a, const T b)
 {
+    pt_cloud.resize(2, num_points);
     thrust::default_random_engine rng(123456);
     thrust::uniform_real_distribution<T> dist(a, b);
 
@@ -150,6 +153,7 @@ template <typename T>
 void generate3DGrid(PointCloud<T> &pt_cloud, int grid_x, int grid_y, int grid_z, T min_x, T max_x, T min_y, T max_y,
                     T min_z, T max_z)
 {
+    pt_cloud.resize(3, (size_t)grid_x * (size_t)grid_y * (size_t)grid_z);
     T hx = (max_x - min_x) / (grid_x - 1);
     T hy = (max_y - min_y) / (grid_y - 1);
     T hz = (max_z - min_z) / (grid_z - 1);

@@ -7,6 +7,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <sstream>
+#include <string>
 
 using namespace dealii;
 
@@ -227,6 +229,55 @@ TestParameters<dim>::initialize(const std::string &inputFileName,
           this->enter_subsection("Right Hand Side Function");
           rhs.parse_parameters(*this);
           this->leave_subsection();
+
+          // Scalable-MLE shape-parameter overrides (Section 5).  Parse the
+          // comma-separated "user_index:value" (or single global scalar)
+          // strings from [Covariance Settings] into order_override /
+          // kappa_override so the likelihood sweep can vary theta_s without
+          // re-parsing the ParsedFunction expressions.  A bare scalar sets the
+          // global fallback (index 0); "u:v" sets user_index u.  The override
+          // (when finite) short-circuits fractional_power_value/kappa_value in
+          // assemble_system.
+          // target: 0 = order s, 1 = kappa, 2 = mu (marginal scale).
+          auto apply_override_list =
+            [this](const std::string &list, int target) {
+              if (list.empty())
+                return;
+              std::stringstream ss(list);
+              std::string       tok;
+              while (std::getline(ss, tok, ','))
+                {
+                  const auto b = tok.find_first_not_of(" \t");
+                  if (b == std::string::npos)
+                    continue;
+                  const auto e = tok.find_last_not_of(" \t");
+                  tok          = tok.substr(b, e - b + 1);
+                  const auto   colon = tok.find(':');
+                  unsigned int uidx  = 0;
+                  double       val   = 0.0;
+                  if (colon == std::string::npos)
+                    val = std::stod(tok); // global scalar -> index 0
+                  else
+                    {
+                      uidx = static_cast<unsigned int>(
+                        std::stoul(tok.substr(0, colon)));
+                      val = std::stod(tok.substr(colon + 1));
+                    }
+                  if (target == 0)
+                    this->set_order_override(uidx, val);
+                  else if (target == 1)
+                    this->set_kappa_override(uidx, val);
+                  else
+                    this->set_mu_override(uidx, val);
+                }
+            };
+          this->clear_shape_overrides();
+          apply_override_list(this->covariance_parameters.order_override_list,
+                              0);
+          apply_override_list(this->covariance_parameters.kappa_override_list,
+                              1);
+          apply_override_list(this->covariance_parameters.mu_override_list,
+                              2);
         }
       else
         {

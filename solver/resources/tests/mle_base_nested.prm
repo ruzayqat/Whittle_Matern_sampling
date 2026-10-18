@@ -1,0 +1,121 @@
+# Nested-disk synthetic domain for the Section 5 MLE validation.
+# Two interior regions (concentric) with distinct (s, kappa, mu):
+#   user_index 1 : inner core   r < r1            (material_id 0, observed)
+#   user_index 2 : middle ring  r1 <= r < r2      (material_id 0, observed)
+#   user_index 3 : outer buffer r >= r2           (material_id 1, absorbing)
+# The MLE driver overrides s and kappa per user_index; mu is supplied per
+# observation point via the mu file.  (r1, r2 are set in dealii_utilities.cc
+# nested_disk branch: r1 = 0.40 R, r2 = 0.72 R.)
+set deal.II verbose level = 0
+
+
+subsection CG Solver Settings
+  set Absolute tolerance = 1e-8
+  set Max iterations     = 10000
+  set Relevant tolerance = 0.0001
+  set Precondition type  = identity
+end
+
+subsection Constants
+  set kappa = 1
+  set tau   = 1
+end
+
+
+subsection Multigrid Settings
+  set Min level                         = 3
+  set Max level                         = 4
+  set Coarse solver absolute tolerance  = 1e-13
+  set Coarse solver maximum iteration   = 10000
+  set Coarse solver relative tolerance  = 0.0001
+  set Coarse solver type                = cg
+  set Multigrid smoother parameter      = 1.0
+  set Multigrid smoother n steps        = 15
+  set Multigrid cycle type              = v_cycle
+end
+
+
+subsection Coefficient Function
+  set Function constants  = s = 0.3, dim = 2
+  set Function expression = 1
+  set Variable names      = x,y,t
+end
+
+
+subsection Diffusion Function
+  set Function constants  =
+  set Function expression = 1.0
+  set Variable names      = x,y,t
+end
+
+subsection Fractional Order Range Settings
+  set Max order = 0.95
+  # d=2: nu = 2s - d/2 > 0 requires s > d/4 = 0.5, so the order floor is 0.5.
+  set Min order = 0.5
+end
+
+subsection Fractional Power Function
+  set Function constants  =
+  set Function expression = 0.7
+  set Variable names      = x,y,t
+end
+
+# 3-region nested-disk scheme (overridden per user_index by the MLE driver).
+set Fractional power user_index list = 1, 2, 3
+
+subsection Fractional Power Function user_index 1
+  set Function constants  =
+  set Function expression = 0.75
+  set Variable names      = x,y,t
+end
+
+subsection Fractional Power Function user_index 2
+  set Function constants  =
+  set Function expression = 0.60
+  set Variable names      = x,y,t
+end
+
+subsection Fractional Power Function user_index 3
+  set Function constants  =
+  set Function expression = 0.60
+  set Variable names      = x,y,t
+end
+
+subsection Right Hand Side Function
+  set Function constants  =
+  set Function expression = 0
+  set Variable names      = x,y,t
+end
+
+
+subsection Quadrature Settings
+  set Quadrature order for far field = 1
+end
+
+
+subsection Triangulation settings
+  set Boundary mapping degree      = 1
+  set Number of global refinements = 2
+  set Domain type                  = nested_disk
+  set Nonlocal boundary condition  = false
+  set Domain size                  = 1.0
+end
+
+
+subsection HMatrix Settings
+  set Leaf size = 64
+  set Admissiblility parameter = 1.
+  set N interpolation points = 8
+end
+
+
+subsection Fast Multiple Method Settings
+  set N interpolation points = 8
+  set Number of bodies per each leaf = 64
+  set Admissiblility parameter = 1.
+end
+
+subsection Constant Order Parameters
+  set Sinc quadrature spacing = 0.5
+  set Order                   = 0.5
+end

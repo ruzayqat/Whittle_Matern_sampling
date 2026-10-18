@@ -7,6 +7,9 @@
 #include <deal.II/base/quadrature_lib.h>
 #include <deal.II/base/quadrature_selector.h>
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -231,6 +234,82 @@ public:
                           dof_support_points_file,
                           "Output file listing interior DoFs: "
                           "global_index x y user_index.");
+        prm.add_parameter("Observation noise sigma",
+                          sigma_o,
+                          "Observation-noise standard deviation sigma_o in the "
+                          "model y = D H_o u + eps, eps ~ N(0, sigma_o^2 I).");
+        prm.add_parameter(
+          "Relative nugget eta",
+          relative_nugget_eta,
+          "Optional dimensionless relative nugget eta := sigma_o^2 / "
+          "mean(mu^{-2}).  When >= 0 the observation-noise variance is set to "
+          "sigma_o^2 = eta * mean(mu^{-2}) over the located points, so eta can "
+          "be estimated directly and scale-freely.  Negative (default) => use "
+          "Observation noise sigma directly.");
+        prm.add_parameter("Observation values file",
+                          observation_values_file,
+                          "Optional: one observed value y_k per line (same "
+                          "order as the observation dof file). Empty => "
+                          "deterministic synthetic values (P1 validation).");
+        prm.add_parameter("Observation mu file",
+                          observation_mu_file,
+                          "Optional: one mean value mu_k per line, D = "
+                          "diag(1/mu_k). Empty => mu_k = 1 (P1 validation).");
+        prm.add_parameter("Likelihood output file",
+                          likelihood_output_file,
+                          "Output file for the log-likelihood diagnostics.");
+        prm.add_parameter(
+          "Observation coords file",
+          observation_coords_file,
+          "Optional: one \"x y\" observation coordinate per line. The "
+          "observation matrix H_o is built by evaluating the finite-element "
+          "basis at these points (general interpolation, not a DoF selection); "
+          "points outside the domain are dropped. Overrides the DoF-index "
+          "file when set.");
+        prm.add_parameter(
+          "Observation replicates file",
+          observation_replicates_file,
+          "Optional: n_o x n_r matrix of independent, mean-zero data "
+          "replicates y^(k) (row = observation, column = replicate; e.g. "
+          "per-year summer averages). Empty => single replicate from the "
+          "observation values file (or synthetic).");
+        prm.add_parameter(
+          "Order override list",
+          order_override_list,
+          "Optional MLE shape parameter s(x): comma-separated "
+          "\"user_index:value\" pairs (e.g. \"1:0.7, 2:0.6\"), or a single "
+          "scalar applied globally. Overrides the fractional-order function "
+          "when set; used to vary theta_s during the likelihood sweep.");
+        prm.add_parameter(
+          "Kappa override list",
+          kappa_override_list,
+          "Optional MLE range parameter kappa(x): comma-separated "
+          "\"user_index:value\" pairs, or a single scalar applied globally. "
+          "Overrides the kappa function when set.");
+        prm.add_parameter(
+          "Mu override list",
+          mu_override_list,
+          "Optional MLE marginal-scale mu(x): comma-separated "
+          "\"user_index:value\" pairs, or a single scalar applied globally. "
+          "Builds D = diag(1/mu) per observation point from the user_index of "
+          "the cell that contains it (drop-safe alternative to the mu file). "
+          "Overrides the observation mu file when set.");
+        prm.add_parameter(
+          "Reference covariance output file",
+          reference_covariance_output_file,
+          "Optional: if set, the dense n_o x n_o reference marginal "
+          "covariance C(theta) = D Sigma D + sigma_o^2 I is written to this "
+          "file (used to draw synthetic MLE data from a known theta).");
+        prm.add_parameter(
+          "Validate identity route",
+          validate_identity_route,
+          "If true, run the expensive dense P2b identity/TLR validation block "
+          "(reconstructs the Nf x Nf free-block operator A_ff via Nf "
+          "matrix-free vmults, plus the matvec-sketch Q_post routes) to "
+          "cross-check the TLR machinery against the reference. Off by "
+          "default: the production likelihood is the exact reference value "
+          "(n_o CG solves + n_o x n_o Cholesky), which avoids all large dense "
+          "matrices and is far cheaper per evaluation.");
       }
       prm.leave_subsection();
     }
@@ -238,6 +317,18 @@ public:
     std::string observation_dof_file;
     std::string covariance_output_file;
     std::string dof_support_points_file;
+    double      sigma_o                     = 1.0;
+    double      relative_nugget_eta         = -1.0;
+    std::string observation_values_file     = "";
+    std::string observation_mu_file         = "";
+    std::string likelihood_output_file      = "loglik.txt";
+    std::string observation_coords_file     = "";
+    std::string observation_replicates_file = "";
+    std::string order_override_list         = "";
+    std::string kappa_override_list         = "";
+    std::string mu_override_list            = "";
+    std::string reference_covariance_output_file = "";
+    bool        validate_identity_route     = false;
   };
 
   class FractionalOrderParameters
@@ -404,6 +495,65 @@ public:
                     fractional_power_by_user_index;
   std::vector<bool> has_fractional_power_for_user_index;
 
+  // -----------------------------------------------------------------------
+  // Scalable-MLE (Section 5) shape-parameter overrides.  The maximum-
+  // likelihood loop proposes shape parameters theta_s = (s(x), kappa(x))
+  // per iteration and must re-evaluate the operator A(theta_s) without
+  // re-parsing the ParsedFunction expressions.  When an override is set
+  // (finite value), it takes precedence over the ParsedFunction for that
+  // user_index; a NaN entry (the default) means "unset, use the function".
+  //   order_override[u] : constant fractional order s for user_index u
+  //   kappa_override[u] : constant range parameter kappa for user_index u
+  // Index 0 is used as a global fallback (applies to every user_index that
+  // has no per-index override of its own).
+  // -----------------------------------------------------------------------
+  std::vector<double> order_override =
+    std::vector<double>(max_fractional_power_user_index + 1,
+                        std::numeric_limits<double>::quiet_NaN());
+  std::vector<double> kappa_override =
+    std::vector<double>(max_kappa_user_index + 1,
+                        std::numeric_limits<double>::quiet_NaN());
+
+  // MLE marginal-scale mu(x) override (Section 5, theta_c).  Enters only the
+  // n_o x n_o covariance C = D R D + sigma_o^2 I through D = diag(1/mu), with
+  // no operator solves; the per-observation mu is selected by the user_index
+  // of the cell that contains the observation point.  NaN => unset.
+  std::vector<double> mu_override =
+    std::vector<double>(max_kappa_user_index + 1,
+                        std::numeric_limits<double>::quiet_NaN());
+
+  void
+  set_order_override(unsigned int user_index, double s)
+  {
+    if (user_index < order_override.size())
+      order_override[user_index] = s;
+  }
+  void
+  set_kappa_override(unsigned int user_index, double k)
+  {
+    if (user_index < kappa_override.size())
+      kappa_override[user_index] = k;
+  }
+  void
+  set_mu_override(unsigned int user_index, double m)
+  {
+    if (user_index < mu_override.size())
+      mu_override[user_index] = m;
+  }
+  void
+  clear_shape_overrides()
+  {
+    std::fill(order_override.begin(),
+              order_override.end(),
+              std::numeric_limits<double>::quiet_NaN());
+    std::fill(kappa_override.begin(),
+              kappa_override.end(),
+              std::numeric_limits<double>::quiet_NaN());
+    std::fill(mu_override.begin(),
+              mu_override.end(),
+              std::numeric_limits<double>::quiet_NaN());
+  }
+
   // Return the ParsedFunction configured for this user_index, or the global
   // fractional_power if no per-user-index function was configured.
   const dealii::Functions::ParsedFunction<dim> &
@@ -415,11 +565,18 @@ public:
     return fractional_power;
   }
 
-  // Convenience: evaluate get_fractional_power(user_index) at point p.
+  // Convenience: evaluate get_fractional_power(user_index) at point p.  An
+  // MLE order override (per-index, else global index 0) short-circuits the
+  // ParsedFunction so the shape parameter can be varied at run time.
   double
   fractional_power_value(unsigned int              user_index,
                          const dealii::Point<dim> &p) const
   {
+    if (user_index < order_override.size() &&
+        std::isfinite(order_override[user_index]))
+      return order_override[user_index];
+    if (!order_override.empty() && std::isfinite(order_override[0]))
+      return order_override[0];
     return get_fractional_power(user_index).value(p);
   }
 
@@ -430,12 +587,17 @@ public:
                     kappa_by_user_index;
   std::vector<bool> has_kappa_for_user_index;
 
-  // Region-dependent range parameter kappa.  If a per-user-index Kappa Function
-  // was configured for `user_index`, return its value at p; otherwise fall back
-  // to the scalar constants.kappa (the historical, spatially constant value).
+  // Region-dependent range parameter kappa.  If an MLE kappa override is set
+  // (per-index, else global index 0) it short-circuits; otherwise use the
+  // per-user-index ParsedFunction, and finally the scalar constants.kappa.
   double
   kappa_value(unsigned int user_index, const dealii::Point<dim> &p) const
   {
+    if (user_index < kappa_override.size() &&
+        std::isfinite(kappa_override[user_index]))
+      return kappa_override[user_index];
+    if (!kappa_override.empty() && std::isfinite(kappa_override[0]))
+      return kappa_override[0];
     if (user_index <= max_kappa_user_index &&
         has_kappa_for_user_index[user_index])
       return kappa_by_user_index[user_index]->value(p);

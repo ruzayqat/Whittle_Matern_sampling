@@ -26,6 +26,9 @@
 #include <deal.II/multigrid/mg_base.h>
 #include <deal.II/multigrid/mg_constrained_dofs.h>
 #include <deal.II/multigrid/mg_transfer.h>
+#include <deal.II/multigrid/mg_transfer_global_coarsening.h>
+#include <deal.II/lac/la_parallel_vector.h>
+#include <deal.II/lac/read_write_vector.h>
 
 #include <h2opus/distributed/distributed_hmatrix.h>
 
@@ -66,6 +69,12 @@ public:
   // covariance Sigma = P A^{-1} M A^{-1} P^T at the observation DoFs.
   void
   run_covariance();
+
+  // Scalable-MLE mode (Section 5): evaluate the Gaussian log-likelihood via
+  // the determinant/Woodbury identities. P1 prototype: dense, single-rank
+  // validation of the identity route against the direct marginal covariance.
+  void
+  run_likelihood();
 
   dealii::TimerOutput &
   get_timer()
@@ -396,6 +405,13 @@ public:
   void
   build(dealii::MGLevelObject<MPIVariableOrder<dim>> &mg_problem);
 
+  /** Whether the transfer between @p level-1 and @p level is geometric (nested meshes). */
+  bool
+  is_nested(const unsigned int level) const
+  {
+    return gc_nested[level - min_level - 1];
+  }
+
   virtual void
   prolongate(const unsigned int to_level,
              VectorType        &dst,
@@ -445,6 +461,28 @@ public:
   }
 
 protected:
+  // Partition-independent geometric transfer between the independently
+  // distributed level triangulations (deal.II global coarsening).  Trilinos
+  // vectors are bridged to LinearAlgebra::distributed::Vector per call.
+  using DVec = dealii::LinearAlgebra::distributed::Vector<double>;
+  // Either a geometric (nested) or a point-evaluation (non-nested) two-level
+  // transfer per level pair, chosen automatically in build().
+  std::vector<std::shared_ptr<dealii::MGTwoLevelTransferBase<DVec>>>
+                                                        gc_transfers;
+  std::vector<std::shared_ptr<dealii::MappingFE<dim, dim>>> gc_mappings;
+  std::vector<bool>                                     gc_nested;
+  std::vector<dealii::IndexSet> gc_owned;
+  std::vector<dealii::IndexSet> gc_relevant;
+  MPI_Comm                      gc_comm;
+  unsigned int                  max_level;
+
+  DVec
+  make_dvec(const unsigned int level) const;
+  void
+  to_dvec(const VectorType &t, const unsigned int level, DVec &d) const;
+  void
+  from_dvec(const DVec &d, const unsigned int level, VectorType &t, const bool add) const;
+
   std::vector<std::shared_ptr<typename dealii::TrilinosWrappers::SparseMatrix>>
     prolongation_matrices;
   std::vector<std::shared_ptr<typename dealii::TrilinosWrappers::SparseMatrix>>
