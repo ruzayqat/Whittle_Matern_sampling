@@ -35,3 +35,6 @@ solver/resources/latex/output_results/
 solver/resources/latex/*_sol_conv.png
 .cache/
 .claude/
+
+# nested-disk MLE runs (inverse_problem/mle/nested_profile_mu.py)
+inverse_problem/mle/work_nested/
