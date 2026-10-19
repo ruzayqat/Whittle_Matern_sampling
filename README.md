@@ -200,7 +200,7 @@ All three use 300 samples. The line-profile figures come from
 [`scripts/export_line_profiles.py`](scripts/export_line_profiles.py); see
 [`notebooks/README.md`](notebooks/README.md).
 
-### 3.4 Synthetic validation of the estimation scheme (Section 5.3, Table 1)
+### 3.4 Synthetic validation of the estimation scheme (Supplementary Material, Section S2, Table S1)
 
 [`inverse_problem/mle/nested_profile_mu.py`](inverse_problem/mle/nested_profile_mu.py) implements the nested
 scheme. Nelder–Mead runs over the shape parameters $(s,\kappa)$ of the two regions. For each proposal, the
@@ -210,7 +210,7 @@ driver calls `mpi_main_likelihood` with the settings in `solver/resources/tests/
 ```bash
 cd inverse_problem/mle
 python3 nested_profile_mu.py generate                  # data at the true parameters, reference covariance
-python3 nested_profile_mu.py replicates 480 20261020   # the n_r = 480 replicates of Table 1
+python3 nested_profile_mu.py replicates 480 20261020   # the n_r = 480 replicates of Table S1
 python3 nested_profile_mu.py check work_nested/gen/obs_replicates_nr480.txt   # optional consistency check
 python3 nested_profile_mu.py fit   work_nested/gen/obs_replicates_nr480.txt   # 6-10 h with 8 ranks
 ```
@@ -218,7 +218,7 @@ python3 nested_profile_mu.py fit   work_nested/gen/obs_replicates_nr480.txt   # 
 The estimates are written to `work_nested/fit_obs_replicates_nr480/result.json`. Set `NESTED_WORK` to change
 the work directory and `MLE_NP` to change the number of MPI ranks (default 8).
 
-### 3.5 ERA5 application (Section 5.4, Table 2, Figure 10)
+### 3.5 ERA5 application (Section 5.3, Table 1, Figure 9)
 
 The observations are July monthly means of ERA5 skin temperature for 1979–2024 ($n_r=46$) at the 195 grid
 points of the eastern-Massachusetts box; 72 of them lie inside the domain. They are already in
@@ -239,9 +239,9 @@ Nelder–Mead, using the settings in `solver/resources/tests/mle_base_era5.prm`:
 MLE_NP=16 python3 mle_synthetic.py fit era5      # about 48 h; result in work/mle_result.txt
 ```
 
-[`make_era5_data_figure.py`](inverse_problem/mle/make_era5_data_figure.py) draws Figure 10, and
+[`make_era5_data_figure.py`](inverse_problem/mle/make_era5_data_figure.py) draws Figure 9, and
 [`make_nested_domain_figure.py`](inverse_problem/mle/make_nested_domain_figure.py) draws the synthetic domain
-figure.
+figure (Figure S1).
 
 `mle_synthetic.py` and `nested_profile_mu.py` locate the solver through these environment variables:
 

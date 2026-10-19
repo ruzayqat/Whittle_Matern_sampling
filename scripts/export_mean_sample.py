@@ -78,8 +78,8 @@ def export_figure(domain_label, prefix, level, build_candidates, out_name,
     elif is_ma:
         for ax in (ax1, ax2):
             ax.set_xlabel('Longitude (°)'); ax.set_ylabel('Latitude (°)')
-        title = (f'Multiply-connected domain: $s_{{\\rm land}}=0.9$, '
-                 f'$s_{{\\rm water}}=0.55$, $\\kappa=0.7$')
+        title = (f'Multiply-connected domain: $s_{{\\rm land}}=0.55$, '
+                 f'$s_{{\\rm water}}=0.9$, $\\kappa=0.7$')
 
     fig.suptitle(title, fontsize=18, y=1.02)
     fig.tight_layout()

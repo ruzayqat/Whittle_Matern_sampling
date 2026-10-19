@@ -452,7 +452,7 @@ def read_legacy_vtk_mesh(filepath):
 
 
 def export_experiment_a():
-    S_LAND, S_WATER, KAPPA = 0.9, 0.55, 0.7  # water smoother
+    S_LAND, S_WATER, KAPPA = 0.55, 0.9, 0.7  # as run (notebook): land rougher, water smoother
     LEVEL = 'l0'
     N_SAMPLES = 300
     Y_CUTS = [41.75, 42.25]
@@ -491,7 +491,7 @@ def export_experiment_a():
     mesh_vtk = (PROJECT_ROOT / 'solver' / 'resources' / 'gmsh' / 'ma_domain.vtk')
     if mesh_vtk.exists():
         cx, cy, mat = read_legacy_vtk_mesh(str(mesh_vtk))
-        # MaterialID {1,3,5}=land→s=0.9, {2,4}=water→s=0.55
+        # MaterialID {1,3,5}=land→s=0.55, {2,4}=water→s=0.9
         s_cells = np.where(np.isin(mat, [1, 3, 5]), S_LAND, S_WATER)
         triang_s = tri.Triangulation(cx, cy)
         axL.tricontourf(triang_s, s_cells, levels=2, cmap='coolwarm', vmin=0.45, vmax=1.0)
