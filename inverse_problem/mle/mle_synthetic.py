@@ -50,19 +50,25 @@ from scipy.optimize import minimize
 # --------------------------------------------------------------------------
 # Environment / paths (edit here or via environment variables).
 # --------------------------------------------------------------------------
-SOLVER = "/home/ruzayqhm/code_Wnyu_sampling/solver"
-BUILD = os.path.join(SOLVER, "build")
+HERE = os.path.dirname(os.path.abspath(__file__))
+# Defaults: this repository's solver build and the toolchain of the machine used for the paper.
+#   MLE_SOLVER_DIR  solver source directory      (default: <repo>/solver)
+#   MLE_BUILD_DIR   CMake build directory         (default: $MLE_SOLVER_DIR/build)
+#   MPIRUN          mpirun executable             (default: the paper machine's OpenMPI, else "mpirun")
+#   MKL_LIB_DIR     MKL libraries preloaded for the solver run (skipped if they do not exist)
+SOLVER = os.environ.get("MLE_SOLVER_DIR", os.path.abspath(os.path.join(HERE, "..", "..", "solver")))
+BUILD = os.environ.get("MLE_BUILD_DIR", os.path.join(SOLVER, "build"))
 BINARY = os.path.join(BUILD, "source", "mpi_main_likelihood")
-MPIRUN = (
+_PAPER_MPIRUN = (
     "/home/ruzayqhm/spack/opt/spack/linux-ubuntu20.04-cascadelake/"
     "gcc-9.4.0/openmpi-5.0.3-q4az63nspipnapw6j6khgjztynch4pls/bin/mpirun"
 )
-MKL_DIR = "/opt/intel/oneapi/mkl/2024.1/lib"
+MPIRUN = os.environ.get("MPIRUN", _PAPER_MPIRUN if os.path.exists(_PAPER_MPIRUN) else "mpirun")
+MKL_DIR = os.environ.get("MKL_LIB_DIR", "/opt/intel/oneapi/mkl/2024.1/lib")
 # The host is a 2-socket, 104-logical-CPU Xeon (nproc misreports 1 only because
 # OMP_NUM_THREADS=1).  Use real MPI parallelism; override with env MLE_NP.
 NP = int(os.environ.get("MLE_NP", "8"))  # MPI ranks (power of 2)
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.join(HERE, "work")
 os.makedirs(WORK, exist_ok=True)
 
@@ -319,14 +325,16 @@ def write_prm(
 def run_solver(prm_path: str, used_prm: str) -> str:
     """Run the solver binary and return its combined stdout/stderr."""
     env = dict(os.environ)
-    env["LD_PRELOAD"] = ":".join(
+    mkl_libs = [
         os.path.join(MKL_DIR, so)
         for so in (
             "libmkl_core.so",
             "libmkl_gnu_thread.so",
             "libmkl_gf_lp64.so",
         )
-    )
+    ]
+    if all(os.path.exists(f) for f in mkl_libs):
+        env["LD_PRELOAD"] = ":".join(mkl_libs)
     env["MKL_NUM_THREADS"] = "1"
     env["OMP_NUM_THREADS"] = "1"
     cmd = [
