@@ -282,13 +282,16 @@ def export_experiment_b():
 # Experiment C: Concentric Disks
 # ============================================================
 
-def export_experiment_c():
+def export_experiment_c(run_dir=None, out_path=None):
+    """run_dir: directory with tests/output_results of the sampling run; out_path: output PDF.
+    The defaults reproduce the original behaviour."""
     S_INNER, S_OUTER, KAPPA = 0.55, 0.9, 0.7
     R_INNER, R_OUTER, R_BUFFER = 1.0, 2.0, 3.0
     LEVEL = 'l3'
     N_SAMPLES = 300
 
-    for candidate in [PROJECT_ROOT / 'solver' / 'build', PROJECT_ROOT / 'build']:
+    candidates = [Path(run_dir)] if run_dir else [PROJECT_ROOT / 'solver' / 'build', PROJECT_ROOT / 'build']
+    for candidate in candidates:
         output_dir = candidate / 'tests' / 'output_results'
         if output_dir.exists() and list(output_dir.glob('concentric_mean_*')):
             break
@@ -339,7 +342,8 @@ def export_experiment_c():
     ], fontsize=16, loc='lower right', framealpha=0.9, edgecolor='black')
 
     # Right: 2x2
-    INNER_COLOR = '#4477AA'; OUTER_COLOR = '#EE7733'; BUFFER_COLOR = '#BBBBBB'
+    # as in the s(x) panel and the land-water figure: rough (s=0.55) red, smooth (s=0.9) blue, buffer grey
+    INNER_COLOR = '#CC6677'; OUTER_COLOR = '#4477AA'; BUFFER_COLOR = '#BBBBBB'
     cut_order = [('y', 0.0), ('x', 0.0)]
     cut_labels = ['$y=0$', '$x=0$']
     spans = [(-R_INNER, R_INNER, INNER_COLOR),
@@ -382,7 +386,7 @@ def export_experiment_c():
 
     fig.suptitle(f'Concentric disks: $s_{{\\rm in}}={S_INNER}$, $s_{{\\rm out}}={S_OUTER}$, '
                  f'$\\kappa={KAPPA}$', fontsize=20, y=1.01)
-    pth = PROJECT_ROOT / 'docs' / 'experiment_c_line_profiles.pdf'
+    pth = Path(out_path) if out_path else PROJECT_ROOT / 'docs' / 'experiment_c_line_profiles.pdf'
     fig.savefig(pth, bbox_inches='tight', dpi=150)
     fig.tight_layout(rect=[0, 0, 1, 0.96])
     plt.close(fig)
@@ -451,13 +455,16 @@ def read_legacy_vtk_mesh(filepath):
     return centroids_x, centroids_y, mat_values
 
 
-def export_experiment_a():
+def export_experiment_a(run_dir=None, mesh_vtk=None, out_path=None):
+    """run_dir: directory with tests/output_results of the sampling run; mesh_vtk: the mesh it used;
+    out_path: output PDF. The defaults reproduce the original behaviour."""
     S_LAND, S_WATER, KAPPA = 0.55, 0.9, 0.7  # as run (notebook): land rougher, water smoother
     LEVEL = 'l0'
     N_SAMPLES = 300
     Y_CUTS = [41.75, 42.25]
 
-    for candidate in [PROJECT_ROOT / 'build', PROJECT_ROOT / 'solver' / 'build']:
+    candidates = [Path(run_dir)] if run_dir else [PROJECT_ROOT / 'build', PROJECT_ROOT / 'solver' / 'build']
+    for candidate in candidates:
         output_dir = candidate / 'tests' / 'output_results'
         if output_dir.exists() and list(output_dir.glob('ma_mean_*')):
             break
@@ -488,17 +495,18 @@ def export_experiment_a():
     axL = fig.add_subplot(gsL[0, 0])
 
     # Left panel: s(x) from MaterialID (matching style of Figs 2 and 4)
-    mesh_vtk = (PROJECT_ROOT / 'solver' / 'resources' / 'gmsh' / 'ma_domain.vtk')
+    mesh_vtk = Path(mesh_vtk) if mesh_vtk else (PROJECT_ROOT / 'solver' / 'resources' / 'gmsh' / 'ma_domain.vtk')
     if mesh_vtk.exists():
         cx, cy, mat = read_legacy_vtk_mesh(str(mesh_vtk))
         # MaterialID {1,3,5}=land→s=0.55, {2,4}=water→s=0.9
         s_cells = np.where(np.isin(mat, [1, 3, 5]), S_LAND, S_WATER)
         triang_s = tri.Triangulation(cx, cy)
-        axL.tricontourf(triang_s, s_cells, levels=2, cmap='coolwarm', vmin=0.45, vmax=1.0)
+        # reversed map: land (rough, s=0.55) red and water (smooth, s=0.9) blue, as in the profile panels
+        axL.tricontourf(triang_s, s_cells, levels=2, cmap='coolwarm_r', vmin=0.45, vmax=1.0)
     else:
         # Fallback: use mean mesh to approximate
         axL.tricontourf(tri.Triangulation(x_mean, y_mean), np.full_like(x_mean, S_WATER),
-                        levels=2, cmap='coolwarm', vmin=0.45, vmax=1.0)
+                        levels=2, cmap='coolwarm_r', vmin=0.45, vmax=1.0)
 
     axL.set_aspect('equal')
     axL.set_title('$s(x)$')
@@ -509,8 +517,8 @@ def export_experiment_a():
                  va='center', ha='left', transform=axL.transAxes,
                  bbox=dict(boxstyle='round,pad=0.3', facecolor='white', alpha=0.85))
     axL.legend(handles=[
-        Patch(facecolor=plt.cm.coolwarm(0.88), label=f'Water $s={S_WATER}$'),
-        Patch(facecolor=plt.cm.coolwarm(0.12), label=f'Land $s={S_LAND}$'),
+        Patch(facecolor=plt.cm.coolwarm_r(0.12), label=f'Land $s={S_LAND}$'),
+        Patch(facecolor=plt.cm.coolwarm_r(0.88), label=f'Water $s={S_WATER}$'),
     ], fontsize=16, loc='lower right', framealpha=0.9, edgecolor='black')
 
     LAND_COLOR = '#CC6677'; WATER_COLOR = '#4477AA'
@@ -574,7 +582,7 @@ def export_experiment_a():
 
     fig.suptitle(f'Multiply-connected domain: $s_{{\\rm land}}={S_LAND}$, '
                  f'$s_{{\\rm water}}={S_WATER}$, $\\kappa={KAPPA}$', fontsize=20, y=1.01)
-    pth = PROJECT_ROOT / 'docs' / 'experiment_a_line_profiles.pdf'
+    pth = Path(out_path) if out_path else PROJECT_ROOT / 'docs' / 'experiment_a_line_profiles.pdf'
     fig.savefig(pth, bbox_inches='tight', dpi=150)
     fig.tight_layout(rect=[0, 0, 1, 0.96])
     plt.close(fig)

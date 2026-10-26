@@ -338,5 +338,9 @@ def _write_vtk_with_regions(gmsh, vtk_file, ma_surf, ocean_surf, ext_surf):
 
 
 if __name__ == "__main__":
+    # usage: generate_ma_mesh.py [output.msh] [size_factor]
+    # size_factor scales all mesh sizes; 0.675 gives ma_domain_fine (about twice the DoF of ma_domain).
     out = sys.argv[1] if len(sys.argv) > 1 else "ma_domain.msh"
-    generate_ma_mesh(output_file=out)
+    fac = float(sys.argv[2]) if len(sys.argv) > 2 else 1.0
+    generate_ma_mesh(mesh_size_interior=0.065 * fac, mesh_size_exterior=0.16 * fac,
+                     mesh_size_lakes=0.02 * fac, output_file=out)

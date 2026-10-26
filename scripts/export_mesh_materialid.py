@@ -24,12 +24,13 @@ OUTPUT_PATHS = [
     PROJECT_ROOT / "docs" / "Matern_sampling_part_2_" / "figures" / "ma_mesh_materialid.pdf",
 ]
 
-# Interior land (1,3): dark green; Exterior land (5): light green
-# Interior water (2):  dark blue;  Exterior water (4): light blue
+# 4-region mesh (generate_ma_mesh.py): 1 interior land, 2 interior water, 3 exterior land, 4 exterior water.
+# Interior land: dark green; exterior land: light green; interior water: dark blue; exterior water: light blue.
+# (ID 5 = exterior land of the older 5-region mesh.)
 MATERIAL_COLOURS = {
     1: "#1a6b1a",  # dark green   – interior land
     2: "#336699",  # dark blue    – interior water
-    3: "#1a6b1a",  # dark green   – interior land (same as 1)
+    3: "#4ca64c",  # light green  – exterior land
     4: "#6699cc",  # light blue   – exterior water
     5: "#4ca64c",  # light green  – exterior land
 }
@@ -97,11 +98,13 @@ def read_legacy_vtk_mesh(filepath: str):
     return pts, triangles, mat_values
 
 
-def main():
-    if not VTK_MESH.exists():
-        raise FileNotFoundError(f"VTK mesh not found: {VTK_MESH}")
+def main(mesh=None, outputs=None):
+    """mesh: VTK mesh to draw (default VTK_MESH); outputs: list of output paths (default OUTPUT_PATHS)."""
+    VTK_MESH_ = Path(mesh) if mesh else VTK_MESH
+    if not VTK_MESH_.exists():
+        raise FileNotFoundError(f"VTK mesh not found: {VTK_MESH_}")
 
-    pts, triangles, mat = read_legacy_vtk_mesh(str(VTK_MESH))
+    pts, triangles, mat = read_legacy_vtk_mesh(str(VTK_MESH_))
     unique_ids = sorted(np.unique(mat))
     print(f"MaterialID values present: {unique_ids}")
     for mid in unique_ids:
@@ -128,7 +131,8 @@ def main():
     ]
     ax.legend(handles=legend_patches, loc="upper left", bbox_to_anchor=(1, 1), fontsize=11)
 
-    for out_path in OUTPUT_PATHS:
+    for out_path in (outputs or OUTPUT_PATHS):
+        out_path = Path(out_path)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(out_path, bbox_inches="tight", dpi=150)
         print(f"Saved: {out_path}")

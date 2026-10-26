@@ -69,7 +69,10 @@ MKL_DIR = os.environ.get("MKL_LIB_DIR", "/opt/intel/oneapi/mkl/2024.1/lib")
 # OMP_NUM_THREADS=1).  Use real MPI parallelism; override with env MLE_NP.
 NP = int(os.environ.get("MLE_NP", "8"))  # MPI ranks (power of 2)
 
-WORK = os.path.join(HERE, "work")
+# MLE_WORK_DIR: output directory (default work/); MLE_RUN_DIR: working directory of the solver runs
+# (default the build directory); MLE_RESTARTS: comma-separated Nelder-Mead restarts to run (default all),
+# so that the restarts can run as separate jobs.
+WORK = os.environ.get("MLE_WORK_DIR", os.path.join(HERE, "work"))
 os.makedirs(WORK, exist_ok=True)
 
 
@@ -238,10 +241,18 @@ def era5_config() -> Config:
     )
 
 
+def era5_fine_config() -> Config:
+    """ERA5 experiment on the finer mesh ma_domain_fine.vtk (mesh sizes x 0.675, about twice the DoF)."""
+    cfg = era5_config()
+    cfg.base_prm = os.path.join(SOLVER, "resources", "tests", "mle_base_era5_fine.prm")
+    return cfg
+
+
 CONFIGS = {
     "disk": default_config,
     "nested": nested_config,
     "era5": era5_config,
+    "era5_fine": era5_fine_config,
 }
 
 
@@ -346,8 +357,10 @@ def run_solver(prm_path: str, used_prm: str) -> str:
         prm_path,
         used_prm,
     ]
+    run_dir = os.environ.get("MLE_RUN_DIR", BUILD)
+    os.makedirs(run_dir, exist_ok=True)
     proc = subprocess.run(
-        cmd, cwd=BUILD, env=env, capture_output=True, text=True
+        cmd, cwd=run_dir, env=env, capture_output=True, text=True
     )
     out = proc.stdout + proc.stderr
     if proc.returncode != 0:
@@ -619,9 +632,11 @@ def fit(cfg: Config):
             simplex[i + 1, i] += step
         return simplex
 
+    selected = os.environ.get("MLE_RESTARTS")
+    keep = [int(i) for i in selected.split(",")] if selected else range(len(starts))
     best = None
     t0 = time.time()
-    for si, z0 in enumerate(starts):
+    for si, z0 in [(i, z) for i, z in enumerate(starts) if i in keep]:
         print(f"\n=== restart {si} ===")
         res = minimize(
             negloglik,
@@ -682,7 +697,7 @@ def fit(cfg: Config):
 
 # --------------------------------------------------------------------------
 def main():
-    # usage: mle_synthetic.py [generate|fit|all] [disk|nested]
+    # usage: mle_synthetic.py [generate|fit|all] [disk|nested|era5|era5_fine]
     mode = sys.argv[1] if len(sys.argv) > 1 else "all"
     which = sys.argv[2] if len(sys.argv) > 2 else "nested"
     cfg = CONFIGS[which]()
