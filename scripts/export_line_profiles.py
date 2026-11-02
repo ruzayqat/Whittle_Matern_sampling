@@ -186,12 +186,15 @@ def make_legend(ax, entries, loc='upper right'):
 # Experiment B: Square Domain
 # ============================================================
 
-def export_experiment_b():
+def export_experiment_b(run_dir=None, out_path=None):
+    """run_dir: directory with tests/output_results of the sampling run; out_path: output PDF.
+    The defaults reproduce the original behaviour."""
     S_LEFT, S_RIGHT, KAPPA = 0.55, 0.9, 0.7
     LEVEL = 'l1'
     N_SAMPLES = 300
 
-    for candidate in [PROJECT_ROOT / 'solver' / 'build', PROJECT_ROOT / 'build']:
+    candidates = [Path(run_dir)] if run_dir else [PROJECT_ROOT / 'solver' / 'build', PROJECT_ROOT / 'build']
+    for candidate in candidates:
         output_dir = candidate / 'tests' / 'output_results'
         if output_dir.exists() and list(output_dir.glob('square_mean_*')):
             break
@@ -225,7 +228,7 @@ def export_experiment_b():
     xg = np.linspace(-1, 1, 300); yg = np.linspace(-1, 1, 300)
     X, Y = np.meshgrid(xg, yg)
     s_map = np.where(X > 0, S_RIGHT, S_LEFT)
-    axL.pcolormesh(X, Y, s_map, shading='auto', cmap='coolwarm', vmin=0.45, vmax=1.0)
+    axL.pcolormesh(X, Y, s_map, shading='auto', cmap='coolwarm_r', vmin=0.45, vmax=1.0)   # rough red, smooth blue
     axL.axvline(x=0, color='black', linewidth=2, linestyle='--')
     for yc in Y_CUTS:
         axL.axhline(y=yc, color='black', linewidth=2.5, linestyle='-')
@@ -235,12 +238,12 @@ def export_experiment_b():
     axL.set_title('$s(x)$')
     axL.set_aspect('equal')
     axL.legend(handles=[
-        Patch(facecolor=plt.cm.coolwarm(0.88), label=f'$s={S_LEFT}$'),
-        Patch(facecolor=plt.cm.coolwarm(0.12), label=f'$s={S_RIGHT}$'),
+        Patch(facecolor=plt.cm.coolwarm_r(0.12), label=f'$s={S_LEFT}$'),
+        Patch(facecolor=plt.cm.coolwarm_r(0.88), label=f'$s={S_RIGHT}$'),
     ], fontsize=16, loc='lower right', framealpha=0.9, edgecolor='black')
 
     # Right: profiles
-    LEFT_COLOR = '#4477AA'; RIGHT_COLOR = '#CC6677'
+    LEFT_COLOR = '#CC6677'; RIGHT_COLOR = '#4477AA'   # left (s=0.55, rough) red, right (s=0.9, smooth) blue
     for row_idx, yc in enumerate(Y_CUTS):
         if yc not in all_profiles: continue
         p = all_profiles[yc]
@@ -270,7 +273,7 @@ def export_experiment_b():
 
     fig.suptitle(f'Square domain: $s_{{\\rm left}}={S_LEFT}$, $s_{{\\rm right}}={S_RIGHT}$, '
                  f'$\\kappa={KAPPA}$', fontsize=20, y=1.01)
-    pth = PROJECT_ROOT / 'docs' / 'experiment_b_line_profiles.pdf'
+    pth = Path(out_path) if out_path else PROJECT_ROOT / 'docs' / 'experiment_b_line_profiles.pdf'
     fig.savefig(pth, bbox_inches='tight', dpi=150)
     fig.tight_layout(rect=[0, 0, 1, 0.96])
     plt.close(fig)
