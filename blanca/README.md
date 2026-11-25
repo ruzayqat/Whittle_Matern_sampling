@@ -48,6 +48,10 @@ dependencies of the main [README](../README.md) (Section 2).
 | `run_mle_c8.sh`, `run_mle_g9_u16.sh`, `run_mle_b7.sh`, `run_mle_large.sh`, `final_eval_u16.sh` | earlier fits and evaluations with 32 ranks × 3 threads (first legs of the c8 and g9 searches; other region schemes) | 96 CPUs, 420 GB | a partition with ≥ 96-core nodes |
 | `bench_own.sh`, `bench_large.sh`, `bench_duffy.sh`, `bench_duffy2.sh` | benchmarks of the TLR engine and the near-field quadrature | 64–96 CPUs, 300–480 GB | a partition with ≥ 96-core nodes |
 | `validate_direct.sh`, `validate_ma.sh` | direct vs. H² assembly; TLR server vs. the collocation likelihood | 32 CPUs, 64 GB | `-p acpu --qos=cpu-normal` |
-| `h2r_validate.sh`, `h2r_threshold.sh`, `h2r_check.py`, `h2t_timing.sh` | region-aware H² far field: validation and timing | one exclusive node | (still name a CURC account, partition and paths) |
+| `h2r_validate.sh [tests]` | builds `solver/build_h2r`; compares `--assembly=h2` and `h2dense` with `direct` (dense A, log det, log-likelihood) | one exclusive 64-core node | `-p amem --qos=mem-normal` |
+| `h2t_timing.sh [tests] [configs]` | phase timings of `direct` and `h2` for several ranks × threads splits | one exclusive 64-core node | `-p amem --qos=mem-normal` |
+| `h2t_scale.sh [refinements]` | `h2` on the c8 mesh refined (N ≈ 236k at one refinement) | one exclusive node, ≈ 600 GB, 6 h | `-p amem --qos=mem-normal` |
+| `h2r_threshold.sh` | coupling threshold of `h2dense` (two builds, `H2R_BIN_A`, `H2R_BIN_B`) | one exclusive node | `-p amem --qos=mem-normal` |
+| `h2r_check.py` | comparisons used by the four H² scripts | — | — |
 
 On CURC add `-A <account>` to every line, e.g. `sbatch -A <account> -p amem --qos=mem-normal blanca/sample_alpine.sh c8 …`.
