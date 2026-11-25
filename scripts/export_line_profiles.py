@@ -274,6 +274,7 @@ def export_experiment_b(run_dir=None, out_path=None):
     fig.suptitle(f'Square domain: $s_{{\\rm left}}={S_LEFT}$, $s_{{\\rm right}}={S_RIGHT}$, '
                  f'$\\kappa={KAPPA}$', fontsize=20, y=1.01)
     pth = Path(out_path) if out_path else PROJECT_ROOT / 'docs' / 'experiment_b_line_profiles.pdf'
+    pth.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(pth, bbox_inches='tight', dpi=150)
     fig.tight_layout(rect=[0, 0, 1, 0.96])
     plt.close(fig)
@@ -390,6 +391,7 @@ def export_experiment_c(run_dir=None, out_path=None):
     fig.suptitle(f'Concentric disks: $s_{{\\rm in}}={S_INNER}$, $s_{{\\rm out}}={S_OUTER}$, '
                  f'$\\kappa={KAPPA}$', fontsize=20, y=1.01)
     pth = Path(out_path) if out_path else PROJECT_ROOT / 'docs' / 'experiment_c_line_profiles.pdf'
+    pth.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(pth, bbox_inches='tight', dpi=150)
     fig.tight_layout(rect=[0, 0, 1, 0.96])
     plt.close(fig)
@@ -586,6 +588,7 @@ def export_experiment_a(run_dir=None, mesh_vtk=None, out_path=None):
     fig.suptitle(f'Multiply-connected domain: $s_{{\\rm land}}={S_LAND}$, '
                  f'$s_{{\\rm water}}={S_WATER}$, $\\kappa={KAPPA}$', fontsize=20, y=1.01)
     pth = Path(out_path) if out_path else PROJECT_ROOT / 'docs' / 'experiment_a_line_profiles.pdf'
+    pth.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(pth, bbox_inches='tight', dpi=150)
     fig.tight_layout(rect=[0, 0, 1, 0.96])
     plt.close(fig)

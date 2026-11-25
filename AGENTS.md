@@ -88,7 +88,7 @@ See [repo memory](memories/repo/variable_kernel_testing_notes.md).
 
 ## Documentation Links
 
-- Mathematical formulation: [notes/new_form.tex](notes/new_form.tex)
+- Mathematical formulation: `notes/new_form.tex` (local copy only; not in the git repository)
 - LaTeX convergence scripts guide: [solver/resources/latex/README.md](solver/resources/latex/README.md)
 - H2OPUS library: [h2opus/README.md](h2opus/README.md)
 - Thrust library: [thrust/README.md](thrust/README.md)

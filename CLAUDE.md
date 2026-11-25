@@ -114,9 +114,9 @@ Supported via `TestParameters::TriangulationParameters::domain_type`:
 
 ## Documentation
 
-- Mathematical formulation: [notes/new_form.tex](notes/new_form.tex)
+- Mathematical formulation: `notes/new_form.tex` (local copy only; not in the git repository)
 - Test catalogue: [solver/tests/README.md](solver/tests/README.md)
 - LaTeX/bash convergence scripts: [solver/resources/latex/README.md](solver/resources/latex/README.md)
-- Experiment plan: [docs/simulation_experiment_plan.md](docs/simulation_experiment_plan.md)
+- Experiment plan: `docs/simulation_experiment_plan.pdf` (local copy only; not in the git repository)
 - Jupyter notebooks: [notebooks/](notebooks/) (run convergence, visualize samples)
 - H2OPUS library: [h2opus/README.md](h2opus/README.md), [h2opus/INSTALL](h2opus/INSTALL)

@@ -40,9 +40,9 @@ solver/resources/latex/*_sol_conv.png
 inverse_problem/mle/work_nested/
 inverse_problem/mle/work_fine/
 
-# 1d_matern: track only the MATLAB code of the one-dimensional experiments. Data (Data/, *.txt), figures,
-# notes and the third-party export_fig package (the scripts download it) stay local.
-1d_matern/*
-!1d_matern/*.m
-1d_matern/my_saved_pathdef.m
-1d_matern/parfor_progress.m
+# Kept locally, not part of the repository: exported figures, an earlier draft of the paper and review
+# notes (docs/), formulation notes (notes/), and the MATLAB code of the authors' first paper (1d_matern/).
+# scripts/export_*.py still write their figures into docs/ (created when missing).
+/docs/
+/notes/
+/1d_matern/

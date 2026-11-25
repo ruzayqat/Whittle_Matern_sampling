@@ -85,6 +85,7 @@ def export_figure(domain_label, prefix, level, build_candidates, out_name,
     fig.tight_layout()
 
     export_path = PROJECT_ROOT / 'docs' / out_name
+    export_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(export_path, bbox_inches='tight', dpi=150)
     plt.close(fig)
     print(f"  Saved: {export_path}")

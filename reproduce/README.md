@@ -97,7 +97,7 @@ order, headless (Agg backend), and reports each cell. This is how the notebooks 
 | Fig. 1 | schematic; no source in the repository |
 | Fig. 2 | no plotting script and no archived data; `01_…` computes panels (c, d) from recomputed logs (`WM_CONV_DIR`) |
 | Figs. 3, S2 | the VTU output of the square sampling run is not archived; `02_…` redraws them once it is recomputed (`WM_SQUARE_RUN`) |
-| 1D rates (Section 5.1.2) | MATLAB code in `1d_matern/`, not tracked by git; outputs not archived |
+| 1D rates (Section 5.1.2) | MATLAB code, not part of this repository; outputs not archived |
 
 The numbers in the text of Sections 5.3.1, 5.3.2 and S2 (costs, log-likelihood differences, the model
 checks, the warming trend, the region diagnostics) are recomputed and compared in notebooks 03–05.

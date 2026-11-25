@@ -22,9 +22,8 @@ with Spatially Varying Smoothness* and its Supplementary Material. The code does
    the paper). A nested maximum-likelihood search runs over the shape parameters $(s_r,\kappa_r)$ outside and
    the scales and nugget inside.
 
-The mathematical formulation is in [`notes/new_form.tex`](notes/new_form.tex). Every figure and table of the
-paper is mapped to its script, inputs and cluster job in [Section 7](#7-reproducing-the-paper). Notebooks
-that redraw them are in [`reproduce/`](reproduce/).
+Every figure and table of the paper is mapped to its script, inputs and cluster job in
+[Section 7](#7-reproducing-the-paper). Notebooks that redraw them are in [`reproduce/`](reproduce/).
 
 **Contents**
 
@@ -60,9 +59,6 @@ that redraw them are in [`reproduce/`](reproduce/).
 | [`scripts/`](scripts/) | Convergence runner (`run_convergence.py`, suites in `convergence_suites.yaml`) and the figure exporters of the sampling experiments (`export_mean_sample.py`, `export_line_profiles.py`, `export_mesh_materialid.py`). |
 | [`notebooks/`](notebooks/) | Original sampling and convergence notebooks; they run the solver ([`notebooks/README.md`](notebooks/README.md)). |
 | [`reproduce/`](reproduce/) | JupyterLab notebooks that redraw the paper's figures and tables from saved results, one per paper section, with an environment file ([`reproduce/README.md`](reproduce/README.md)). |
-| `docs/` | Exported figures, an earlier draft of the paper and review notes. |
-| `notes/` | Mathematical formulation (`new_form.tex`). |
-| `1d_matern/` | MATLAB code of the one-dimensional experiments (not tracked by git yet; see [Section 8](#8-known-gaps)). |
 | `*.msh`, `grid_*.vtk` (top level) | Small test meshes. |
 
 ## 2. Dependencies
@@ -500,8 +496,8 @@ PRM_FILE=<repo>/solver/resources/tests/twocircles_b_s24_l128.prm DAT_FILE=$PWD/c
 ```
 
 The errors are printed as `CovSelfConvFree pair (l-1,l): ... err_global=<e_l>` in `run.log` (≈128 GB at level
-6, ≈3 h on 32 ranks). The one-dimensional rates of Section 5.1.2 come from a MATLAB implementation (see
-`1d_matern/`, [Section 8](#8-known-gaps)).
+6, ≈3 h on 32 ranks). The one-dimensional rates of Section 5.1.2 come from MATLAB code that is not part
+of this repository.
 
 ### 7.3 Section 5.2: sampling (Figures 3–5, S2–S5)
 
@@ -576,14 +572,13 @@ In short:
 - **No source**: Fig. 1 (schematic) and the plotting script of Fig. 2.
 - **Not archived**: the convergence data of Fig. 2, from the paper workstation, and the VTU output of the
   square sampling run behind Fig. 3 and Fig. S2, from a collaborator's laptop. Both must be recomputed.
-- The one-dimensional covariance experiments (Section 5.1.2) are MATLAB code in `1d_matern/`, which git does
-  not track yet. Which script produced the reported rates has not been checked.
+- **Not in this repository**: the MATLAB code of the one-dimensional covariance rates (Section 5.1.2).
 - **Machine-specific paths left**: `solver/resources/tests/mle_base_era5_C8.prm` (absolute mesh path;
   `wm_prm` rewrites it) and the H² validation scripts `blanca/h2r_*.sh`, `blanca/h2t_timing.sh`, which read
   it directly and still name a CURC account and partition; the older `.prm` files `mle_base_era5.prm`,
   `mle_base_era5_fine.prm`, `mpi_ma_test.prm` and others (mesh paths on the authors' machines; the job scripts
   substitute them with `sed`); `notebooks/*.ipynb` and `solver/run_*.sh`; `points_meta.json` of the saved
-  re-runs (absolute mesh path); `scripts/export_*.py` (write into `docs/`).
+  re-runs (absolute mesh path).
 - **Not scripted**: the download of the ETOPO1 extract; the exact command lines of `era5_domain.py` (only
   their parameters survive, in `*_info.json`); the build of `libfakeintel.so` (one line, Section 3.2).
 
