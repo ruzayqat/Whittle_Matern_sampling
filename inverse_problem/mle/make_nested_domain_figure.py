@@ -8,14 +8,23 @@ Shows the two-region synthetic geometry on the unit domain (radius R=1):
   - buffer      0.72 <= r < 1    (absorbing outer collar, tied to the ring)
 together with the n_o = 249 observation locations coloured by region.
 """
+import argparse
+import os
+
 import numpy as np
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import Circle
 
-COORDS = "work/nested_coords.txt"
 R1, R2, R = 0.40, 0.72, 1.0
-OUT_PDF = ("/home/ruzayqhm/KAUST Dropbox/Hamza Ruzayqat/Cov_bound_proof/"
-           "Paper_in_BJ_style/figures/nested_domain.pdf")
+
+ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+ap.add_argument("--coords", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "work", "nested_coords.txt"),
+                help="observation locations (x y per line), e.g. obs_coords.txt of a rerun_setup.py nested run")
+ap.add_argument("--out", default="nested_domain.pdf", help="output file (PDF or PNG)")
+args = ap.parse_args()
+COORDS, OUT_PDF = args.coords, args.out
 
 C = np.loadtxt(COORDS)
 r = np.hypot(C[:, 0], C[:, 1])

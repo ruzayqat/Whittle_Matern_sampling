@@ -10,15 +10,20 @@ Right : the July monthly average for the same year (July 2023).
 Both panels are the raw ERA5 skin temperature (in degrees Celsius) over the
 eastern-Massachusetts box, on the native 0.25 deg longitude/latitude grid.
 """
+import argparse
+import os
+
 import numpy as np
 import xarray as xr
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib import cm
 
-SNAP_NC = "era5_ma_skt_20230715_18utc.nc"
-MONTHLY_NC = "era5_ma_july_skt_monthly.nc"
-OUT_PDF = ("/home/ruzayqhm/KAUST Dropbox/Hamza Ruzayqat/Cov_bound_proof/"
-           "Paper_in_BJ_style/figures/era5_skt_realization.pdf")
+HERE = os.path.dirname(os.path.abspath(__file__))
+SNAP_NC = os.path.join(HERE, "era5_ma_skt_20230715_18utc.nc")
+MONTHLY_NC = os.path.join(HERE, "era5_ma_july_skt_monthly.nc")
+OUT_PDF = "era5_skt_realization.pdf"
 
 
 def load_snapshot():
@@ -89,4 +94,10 @@ def main():
 
 
 if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--snap", default=SNAP_NC, help="hourly snapshot (NetCDF, variable skt)")
+    ap.add_argument("--monthly", default=MONTHLY_NC, help="July monthly means (NetCDF, variable skt)")
+    ap.add_argument("--out", default=OUT_PDF, help="output file (PDF or PNG)")
+    a = ap.parse_args()
+    SNAP_NC, MONTHLY_NC, OUT_PDF = a.snap, a.monthly, a.out
     main()

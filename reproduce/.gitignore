@@ -1,0 +1,4 @@
+# saved results copied from CURC (fetch_results.sh) and regenerated figures
+results/
+output/
+.ipynb_checkpoints/
