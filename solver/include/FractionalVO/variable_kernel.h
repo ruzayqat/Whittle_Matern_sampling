@@ -76,6 +76,60 @@ public:
     return prm;
   }
 
+  // Kernel of the region pair (user indices a, b) at two points; 0 at r = 0.
+  // Used for the coupling matrices of region-aware admissible blocks.
+  double
+  region_kernel(const double      *x,
+                const double      *y,
+                const unsigned int a,
+                const unsigned int b) const;
+
+  // Kernel between two points of cells with user indices a and b.
+  double
+  point_kernel(const dealii::Point<dim> &px,
+               const dealii::Point<dim> &py,
+               const unsigned int        a,
+               const unsigned int        b) const
+  {
+    return kernel.kernel_value(px, py, a, b);
+  }
+
+  // Batched kernel of the user-index pair (a, b) from squared distances
+  // r2 > 0 (TestParameters::fast_kernel_r2); false if none is configured.
+  bool
+  region_kernel_r2(const double     *r2,
+                   double           *out,
+                   const std::size_t n,
+                   const unsigned int a,
+                   const unsigned int b) const
+  {
+    if (!prm->fast_kernel_r2 || a >= 16 || b >= 16)
+      return false;
+    prm->fast_kernel_r2(r2, out, n, a, b);
+    return true;
+  }
+
+  // Quadrature point and weight number q of the active cell with global
+  // active index c are entries c * quad.size() + q.
+  const dealii::Point<dim> &
+  quadrature_point(const unsigned int index) const
+  {
+    return quad_points[index];
+  }
+
+  double
+  quadrature_weight(const unsigned int index) const
+  {
+    return quad_weights[index];
+  }
+
+  // P1 shape function of local vertex a at quadrature point q.
+  double
+  shape_value(const unsigned int a, const unsigned int q) const
+  {
+    return this->dh.get_fe().shape_value(a, quad.point(q));
+  }
+
 private:
   const std::shared_ptr<TestParameters<dim>> prm;
   dealii::MappingFE<dim>                     mapping;
@@ -113,6 +167,34 @@ public:
   set_exclude_attached_cells(const bool exclude)
   {
     exclude_attached_cells = exclude;
+  }
+
+  // Kernel of the region pair (user indices a, b) at two points; 0 at r = 0.
+  double
+  region_kernel(const double      *x,
+                const double      *y,
+                const unsigned int a,
+                const unsigned int b) const;
+
+  // Batched kernel of the user-index pair (a, b) from squared distances
+  // r2 > 0 (TestParameters::fast_kernel_r2); false if none is configured.
+  bool
+  region_kernel_r2(const double     *r2,
+                   double           *out,
+                   const std::size_t n,
+                   const unsigned int a,
+                   const unsigned int b) const
+  {
+    if (!prm->fast_kernel_r2 || a >= 16 || b >= 16)
+      return false;
+    prm->fast_kernel_r2(r2, out, n, a, b);
+    return true;
+  }
+
+  bool
+  get_exclude_attached_cells() const
+  {
+    return exclude_attached_cells;
   }
 
 private:

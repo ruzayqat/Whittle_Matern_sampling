@@ -461,6 +461,68 @@ template <class T, int hw> struct TH2OpusKDTree
         freeKDTreeNode(root);
     }
 
+    // Complete binary tree from an explicit leaf partition (e.g. a cluster tree
+    // whose leaves must not mix certain classes of points).  'order' is the
+    // index map (a permutation of the data set) and leaf j holds the entries
+    // order[leaf_offsets[j]], ..., order[leaf_offsets[j + 1] - 1].  The number
+    // of leaves must be a power of two and every leaf must be non-empty.  The
+    // nodes are numbered level by level as in buildKDtreeMedianSplit (the
+    // children of node j of level l are the nodes 2j and 2j + 1 of level l + 1),
+    // so the tree can be distributed like a median-split tree.  The leaf size
+    // becomes the size of the largest leaf (used to allocate the leaf data).
+    void buildKDtreeFromLeafPartition(const std::vector<int> &order, const std::vector<int> &leaf_offsets)
+    {
+        const size_t n_leaves = leaf_offsets.size() - 1;
+        assert(leaf_offsets.size() >= 2 && (n_leaves & (n_leaves - 1)) == 0);
+        assert(order.size() == data_set_size && (size_t)leaf_offsets.back() == data_set_size);
+
+        int tree_levels = 1;
+        while (((size_t)1 << (tree_levels - 1)) < n_leaves)
+            tree_levels++;
+
+        for (size_t i = 0; i < data_set_size; i++)
+            index_map[i] = order[i];
+
+        const int total_nodes = (1 << tree_levels) - 1;
+        head.clear();
+        parent.clear();
+        next.clear();
+        node_index_left.clear();
+        node_index_right.clear();
+        for (int i = 0; i < dimension; i++)
+        {
+            bounding_box_low[i].clear();
+            bounding_box_high[i].clear();
+        }
+        allocateNodes(total_nodes);
+
+        level_ptrs.resize(tree_levels + 1);
+        for (int l = 0; l <= tree_levels; l++)
+            level_ptrs[l] = (1 << l) - 1;
+        depth = tree_levels;
+
+        size_t max_leaf = 1;
+        for (int l = 0; l < tree_levels; l++)
+            for (int j = 0; j < (1 << l); j++)
+            {
+                const int node = level_ptrs[l] + j;
+                const int shift = tree_levels - 1 - l;
+                node_index_left[node] = leaf_offsets[(size_t)j << shift];
+                node_index_right[node] = leaf_offsets[(size_t)(j + 1) << shift];
+                assert(node_index_right[node] > node_index_left[node]);
+                parent[node] = (l == 0 ? H2OPUS_EMPTY_NODE : level_ptrs[l - 1] + j / 2);
+                if (l + 1 < tree_levels)
+                {
+                    head[node] = level_ptrs[l + 1] + 2 * j;
+                    next[level_ptrs[l + 1] + 2 * j] = level_ptrs[l + 1] + 2 * j + 1;
+                }
+                computBoundingBox(node);
+                if (l == tree_levels - 1)
+                    max_leaf = std::max(max_leaf, (size_t)(node_index_right[node] - node_index_left[node]));
+            }
+        leaf_size = max_leaf;
+    }
+
     void getBoundingBoxComponent(size_t node_index, int component, T &low, T &high)
     {
         low = bounding_box_low[component][node_index];

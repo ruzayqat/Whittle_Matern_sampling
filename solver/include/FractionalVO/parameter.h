@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <vector>
@@ -554,6 +555,28 @@ public:
   std::vector<double> mu_override =
     std::vector<double>(max_kappa_user_index + 1,
                         std::numeric_limits<double>::quiet_NaN());
+
+  // Optional fast evaluation of the kernels by distance and user indices
+  // (e.g. tabulated, see TLRLikelihood): when set, VariableKernelFD::
+  // kernel_value and DesingularizedVariableKernel::kernel_value return
+  // fast_kernel(r, ui_x, ui_y) and fast_desingularized_kernel(r, ui_x, ui_y)
+  // for valid user indices (< 16).  Unset (empty) by default.
+  std::function<double(double, unsigned int, unsigned int)> fast_kernel;
+  std::function<double(double, unsigned int, unsigned int)> fast_desingularized_kernel;
+  // Optional batched kernel of the user-index pair (a, b) from squared
+  // distances, out[k] = gamma(sqrt(r2[k])) for r2[k] > 0 (e.g. the SIMD kernel
+  // tables of TLRLikelihood).  Used by the region-aware H2 matrices (coupling
+  // matrices and dense blocks) when set; unset (empty) by default.
+  std::function<void(const double *, double *, std::size_t, unsigned int, unsigned int)> fast_kernel_r2;
+
+  // Near-field Duffy rules with the local order: when true, the graded
+  // substitutions use the order of the kernel singularity of the cell pair
+  // instead of the global "Max order": s(T) for a cell with itself and
+  // beta = (s(T) + s(T'))/2 for cells sharing a vertex or an edge.  The
+  // transformed integrand then carries no residual power such as
+  // t^{(s_max - s)/(1 - s_max)}, and the rules stay accurate for any order
+  // s < 1 (TLRLikelihood sets it; default false keeps the earlier behaviour).
+  bool local_duffy_order = false;
 
   void
   set_order_override(unsigned int user_index, double s)

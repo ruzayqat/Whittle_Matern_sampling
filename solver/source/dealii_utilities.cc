@@ -998,9 +998,33 @@ namespace dealii
                     cell->set_material_id(1);
                     break;
                   default:
-                    AssertThrow(false,
+                    // Additional regions (e.g. highland in the large ERA5
+                    // domain, see inverse_problem/era5_large/era5_domain.py):
+                    // MaterialID m in [5, 15] -> user_index m; odd m
+                    // interior, even m exterior.
+                    // Region-labelled meshes (era5_domain.py relabel): the
+                    // interior and exterior cells of region u share
+                    // user_index u: MaterialID 100 + u interior, 200 + u
+                    // exterior (u = 1, ..., 15).
+                    if (cell->material_id() >= 101 && cell->material_id() <= 115)
+                      {
+                        cell->set_user_index(cell->material_id() - 100);
+                        cell->set_material_id(0);
+                        break;
+                      }
+                    if (cell->material_id() >= 201 && cell->material_id() <= 215)
+                      {
+                        cell->set_user_index(cell->material_id() - 200);
+                        cell->set_material_id(1);
+                        break;
+                      }
+                    AssertThrow(cell->material_id() >= 5 &&
+                                  cell->material_id() <= 15,
                                 ExcMessage(
                                   "Unexpected material id in the input grid"));
+                    cell->set_user_index(cell->material_id());
+                    cell->set_material_id((cell->material_id() % 2 == 1) ? 0 :
+                                                                           1);
                     break;
                 }
             }

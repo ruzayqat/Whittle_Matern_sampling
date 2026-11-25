@@ -9,14 +9,14 @@
 //////////////////////////////////////////////////////////////////////////////////////////////////////
 template <bool transpose> void tlr_trsm_get_loop_param(int n, int &start, int &end, int &inc);
 
-template <> void tlr_trsm_get_loop_param<false>(int n, int &start, int &end, int &inc)
+template <> inline void tlr_trsm_get_loop_param<false>(int n, int &start, int &end, int &inc)
 {
     start = 0;
     end = n;
     inc = 1;
 }
 
-template <> void tlr_trsm_get_loop_param<true>(int n, int &start, int &end, int &inc)
+template <> inline void tlr_trsm_get_loop_param<true>(int n, int &start, int &end, int &inc)
 {
     start = n - 1;
     end = -1;

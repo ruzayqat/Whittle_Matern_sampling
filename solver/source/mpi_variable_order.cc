@@ -54,12 +54,16 @@
 #include <h2opus/core/tlr/tlr_construct.h>
 #include <h2opus/core/tlr/tlr_potrf.h>
 
+#include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <fstream>
+#include <set>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <map>
+#include <memory>
 #include <random>
 #include <sstream>
 #include <utility>
@@ -554,12 +558,25 @@ template <int dim>
 void
 MPIVariableOrder<dim>::assemble_system()
 {
+  // Weighted (density) mass matrix, near-field Duffy matrix and far-field H2
+  // coupling matrix.  The density and the H2 coupling are computed with the
+  // distributed H2OPUS matrices; the TLR likelihood (tlr_likelihood.cc) can
+  // replace both by direct region-aware quadrature and call the two other
+  // pieces separately.
+  const std::vector<double> quad_values = mpi_compute_density_values();
+  assemble_far_field_mass(quad_values);
+  assemble_near_field();
+  assemble_far_field_hmatrix();
+}
+
+
+template <int dim>
+void
+MPIVariableOrder<dim>::assemble_far_field_mass(
+  const std::vector<double> &quad_values)
+{
   pcout << "   assemble far-field mass matrix ..\n";
   timer.enter_subsection("Assemble far-field mass matrix");
-  // Compute the weighted mass matrix
-  std::vector<double> quad_values(triangulation.n_locally_owned_active_cells() *
-                                  quadrature_formula.size());
-  quad_values = mpi_compute_density_values();
 
   FEValues<dim> fe_values(mapping,
                           fe,
@@ -627,7 +644,14 @@ MPIVariableOrder<dim>::assemble_system()
       }
   far_field_matrix.compress(VectorOperation::add);
   timer.leave_subsection();
+}
 
+
+template <int dim>
+void
+MPIVariableOrder<dim>::assemble_near_field()
+{
+  const unsigned int n_dofs_per_cell = fe.dofs_per_cell;
   pcout << "   assemble near-field matrix ...\n";
   timer.enter_subsection("Assemble near-field sparse matrix.");
   // Assemble the near field matrix
@@ -667,6 +691,35 @@ MPIVariableOrder<dim>::assemble_system()
                                     update_JxW_values);
   const UpdateFlags          update_flags =
     update_values | update_quadrature_points | update_JxW_values;
+  // Local-order mode (prm->local_duffy_order): the graded Duffy rules of a
+  // vertex- or edge-adjacent pair use the order of the kernel singularity at
+  // the shared vertex/edge, beta = (s(T) + s(T'))/2; one quadrature
+  // collection per distinct beta (rounded to 1e-6) is built on demand.
+  std::map<long long,
+           std::pair<std::unique_ptr<hp::FEValues<dim>>,
+                     std::unique_ptr<hp::FEValues<dim>>>>
+    local_duffy;
+  auto duffy_for = [&](const double beta) {
+    const long long key = std::llround(beta * 1e6);
+    auto            it  = local_duffy.find(key);
+    if (it == local_duffy.end())
+      {
+        const auto q =
+          SingularIntegralTools::get_duffy_quadrature_collection<dim>(
+            q_order, key * 1e-6);
+        auto l = std::make_unique<hp::FEValues<dim>>(mapping_collection,
+                                                     fe_collection,
+                                                     q.first,
+                                                     update_flags);
+        auto r = std::make_unique<hp::FEValues<dim>>(mapping_collection,
+                                                     fe_collection,
+                                                     q.second,
+                                                     update_flags);
+        it = local_duffy.emplace(key, std::make_pair(std::move(l), std::move(r)))
+               .first;
+      }
+    return std::make_pair(it->second.first.get(), it->second.second.get());
+  };
   for (auto cell_left : dof_handler.active_cell_iterators())
     if (cell_left->is_locally_owned() && cell_left->material_id() != 1)
       {
@@ -709,11 +762,24 @@ MPIVariableOrder<dim>::assemble_system()
                 SingularIntegralTools::get_quadrature_collection_index<dim>(
                   cell_left, cell_right);
 
-              hp_fe_v_left.reinit(cell_left, quad_index, 0, 0);
-              hp_fe_v_right.reinit(cell_right, quad_index, 0, 0);
+              hp::FEValues<dim> *fv_left  = &hp_fe_v_left;
+              hp::FEValues<dim> *fv_right = &hp_fe_v_right;
+              if (prm->local_duffy_order)
+                {
+                  const double s_l = prm->fractional_power_value(
+                    cell_left->user_index(), cell_left->center());
+                  const double s_r = prm->fractional_power_value(
+                    cell_right->user_index(), cell_right->center());
+                  const auto fv =
+                    duffy_for(std::min(0.5 * (s_l + s_r), 1.0 - 1e-6));
+                  fv_left  = fv.first;
+                  fv_right = fv.second;
+                }
+              fv_left->reinit(cell_left, quad_index, 0, 0);
+              fv_right->reinit(cell_right, quad_index, 0, 0);
 
-              const auto &fe_v_left  = hp_fe_v_left.get_present_fe_values();
-              const auto &fe_v_right = hp_fe_v_right.get_present_fe_values();
+              const auto &fe_v_left  = fv_left->get_present_fe_values();
+              const auto &fe_v_right = fv_right->get_present_fe_values();
 
               const std::vector<Point<dim>> &right_q_points =
                 fe_v_right.get_quadrature_points();
@@ -824,13 +890,80 @@ MPIVariableOrder<dim>::assemble_system()
 
   // MPI_Barrier(mpi_communicator);
   timer.leave_subsection();
+}
 
 
+template <int dim>
+bool
+MPIVariableOrder<dim>::region_aware_h2()
+{
+  const char *e = std::getenv("H2_REGION_TREE");
+  return e == nullptr || std::string(e) != "0";
+}
+
+
+namespace
+{
+  // Number of kd-tree levels that define the MPI branches (log2 of the number
+  // of ranks, a power of 2, checked by serial_grid_partitioner).
+  int
+  mpi_partition_levels(const MPI_Comm comm)
+  {
+    const unsigned int n = Utilities::MPI::n_mpi_processes(comm);
+    int                l = 0;
+    while ((1u << l) < n)
+      ++l;
+    return l;
+  }
+
+  // Leaf statistics and mixed-region nodes of a region-aware tree (rank 0).
+  void
+  print_region_tree_info(ConditionalOStream                       &pcout,
+                         const std::string                        &name,
+                         TH2OpusKDTree<double, H2OPUS_HWTYPE_CPU> &kdtree,
+                         const std::vector<int>                   &node_region,
+                         const std::vector<int>                   &point_region)
+  {
+    const int depth = kdtree.getDepth();
+    int       lmin = std::numeric_limits<int>::max(), lmax = 0;
+    for (int node = kdtree.getLevelNodeStartIndex(depth - 1);
+         node < kdtree.getLevelNodeEndIndex(depth - 1);
+         ++node)
+      {
+        lmin = std::min(lmin, kdtree.getNodeSize(node));
+        lmax = std::max(lmax, kdtree.getNodeSize(node));
+      }
+    std::set<int> regions(point_region.begin(), point_region.end());
+    pcout << "   " << name << ": region-aware cluster tree, "
+          << kdtree.getDataSet()->getDataSetSize() << " points of "
+          << regions.size() << " regions, depth " << depth << ", "
+          << kdtree.getLevelSize(depth - 1) << " leaves of " << lmin << " to "
+          << lmax << " points; mixed-region nodes per level:";
+    for (int level = 0; level < depth; ++level)
+      {
+        int mixed = 0;
+        for (int node = kdtree.getLevelNodeStartIndex(level);
+             node < kdtree.getLevelNodeEndIndex(level);
+             ++node)
+          mixed += (node_region[node] < 0);
+        pcout << " " << mixed;
+      }
+    pcout << std::endl;
+  }
+} // namespace
+
+
+template <int dim>
+void
+MPIVariableOrder<dim>::assemble_far_field_hmatrix()
+{
   // Now we assemble the far-field coupling matrix.
   pcout << "   assemble far-field coupling hmatrix ...\n";
   timer.enter_subsection("Assemble far-field coupling Hmatrix.");
 
-  double       run_time      = 0;
+  MPI_Barrier(mpi_communicator);
+  const double t_start      = MPI_Wtime();
+  double       t_tree       = t_start;
   unsigned int n_active_dofs = serial_triangulation.n_vertices();
   H2OpusWrappers::PointCloud<dim> point_cloud(serial_triangulation,
                                               n_active_dofs);
@@ -848,61 +981,184 @@ MPIVariableOrder<dim>::assemble_system()
     pcout << " " << kdtree.getLevelSize(level);
   pcout << std::endl;
 
-  VariableFD<dim> generator(serial_dof_handler, quadrature_formula, prm);
-  H2OpusBoxEdgeAdmissibility admissibility(prm->hmatrix_parameters.eta);
-  distributedH2OpusHandle_t  handle;
+  VariableFD<dim>           generator(serial_dof_handler, quadrature_formula, prm);
+  distributedH2OpusHandle_t handle;
   h2opusCreateDistributedHandle(&handle);
 
-  H2OpusWrappers::extend_node_bounding_boxes_by_patches<dim>(
-    kdtree, generator.get_vertex_to_cell_map());
+  if (region_aware_h2())
+    {
+      // Region-aware coupling: the H2 points are the pieces (vertex, region)
+      // of the P1 basis functions (phi_v restricted to the interior cells of
+      // one user index), so that every point has one region.  The pieces of
+      // a vertex follow it into the node of the level of the MPI branches of
+      // the vertex kd-tree above (the tree of the grid partitioner), so the
+      // rows of every rank are those of the vertex H2 matrix; below that level
+      // the tree separates the regions (RegionClusterTree).
+      H2OpusWrappers::VertexPieceCloud<dim> pieces(serial_triangulation);
+      const int  levels = mpi_partition_levels(mpi_communicator);
+      const auto vertex_groups =
+        H2OpusWrappers::get_kdtree_level_groups(kdtree, levels);
+      std::vector<int> group_of_vertex(serial_triangulation.n_vertices(), -1);
+      for (size_t g = 0; g < vertex_groups.size(); ++g)
+        for (const int v : vertex_groups[g])
+          group_of_vertex[v] = g;
+      std::vector<std::vector<int>> groups(vertex_groups.size());
+      for (size_t p = 0; p < pieces.getDataSetSize(); ++p)
+        groups[group_of_vertex[pieces.piece_vertex[p]]].push_back(p);
 
-  // Make sure the leaf size makes sense
-  hmatrix.n = point_cloud.getDataSetSize();
-  if (prm->hmatrix_parameters.leaf_size >= hmatrix.n)
-    prm->hmatrix_parameters.leaf_size = hmatrix.n;
+      H2OpusWrappers::RegionClusterTree tree =
+        H2OpusWrappers::build_region_cluster_tree(
+          pieces,
+          pieces.piece_region,
+          groups,
+          prm->hmatrix_parameters.leaf_size);
+      TH2OpusKDTree<double, H2OPUS_HWTYPE_CPU> piece_tree(
+        &pieces, prm->hmatrix_parameters.leaf_size);
+      H2OpusWrappers::build_region_kdtree(piece_tree,
+                                          tree,
+                                          pieces.piece_region);
+      H2OpusWrappers::extend_bounding_boxes_by_piece_cells<dim>(piece_tree,
+                                                                pieces);
+      {
+        // leaves of empty pieces (exterior vertices) may be degenerate boxes
+        double diam = 0;
+        for (int d = 0; d < dim; ++d)
+          {
+            double lo, hi;
+            piece_tree.getBoundingBoxComponent(0, d, lo, hi);
+            diam = std::max(diam, hi - lo);
+          }
+        H2OpusWrappers::inflate_degenerate_bounding_boxes(piece_tree,
+                                                          1e-6 * diam);
+      }
+      {
+        std::vector<unsigned int> n_pieces(serial_triangulation.n_vertices(),
+                                           0);
+        for (const auto v : pieces.piece_vertex)
+          n_pieces[v]++;
+        const auto n_split = std::count_if(n_pieces.begin(),
+                                           n_pieces.end(),
+                                           [](const unsigned int c) {
+                                             return c > 1;
+                                           });
+        pcout << "   far-field coupling: " << pieces.getDataSetSize()
+              << " vertex pieces (" << n_split
+              << " vertices on region interfaces)" << std::endl;
+      }
+      print_region_tree_info(pcout,
+                             "far-field coupling",
+                             piece_tree,
+                             tree.node_region,
+                             pieces.piece_region);
+      t_tree = MPI_Wtime();
+
+      // low-rank blocks only where the coupling matrix (rank^2 entries) is
+      // smaller than the dense block (rank^2 / 4 builds the c8 coupling twice
+      // as fast, but needs ~35% more memory and its products are ~40% slower)
+      H2OpusWrappers::RegionBoxEdgeAdmissibility admissibility(
+        prm->hmatrix_parameters.eta,
+        tree.node_region,
+        std::pow((double)prm->hmatrix_parameters.n_slices, 2 * dim));
+      using EntryGen =
+        H2OpusWrappers::BoxEntryPieceGenerator<VariableFD<dim>, dim>;
+      EntryGen entry_generator(generator, pieces, tree.node_region);
+
+      hmatrix.n = pieces.getDataSetSize();
+      buildDistributedBasisTreeStructure(hmatrix.basis_tree,
+                                         piece_tree,
+                                         prm->hmatrix_parameters.n_slices,
+                                         handle);
+      generateDistributedBasisTreeEntries<EntryGen>(
+        hmatrix.basis_tree,
+        piece_tree,
+        entry_generator,
+        prm->hmatrix_parameters.n_slices,
+        handle);
+      BasisTree complete_tree;
+      complete_tree.generateStructureFromKDTree(piece_tree,
+                                                0,
+                                                true,
+                                                piece_tree.getDepth());
+      buildDistributedHNodeTreeStructure(piece_tree,
+                                         admissibility,
+                                         hmatrix.hnodes,
+                                         hmatrix.basis_tree,
+                                         complete_tree,
+                                         piece_tree.getLeafSize(),
+                                         handle);
+      generateDistributedHNodeTreeEntries<EntryGen>(
+        entry_generator,
+        hmatrix.hnodes,
+        hmatrix.basis_tree,
+        piece_tree,
+        complete_tree,
+        prm->hmatrix_parameters.n_slices,
+        handle);
+      generateCompressedBasisTreeStructure(hmatrix, complete_tree, handle);
+      hmatrix_point_vertex = pieces.piece_vertex;
+    }
+  else
+    {
+      H2OpusBoxEdgeAdmissibility admissibility(prm->hmatrix_parameters.eta);
+
+      H2OpusWrappers::extend_node_bounding_boxes_by_patches<dim>(
+        kdtree, generator.get_vertex_to_cell_map());
+
+      // Make sure the leaf size makes sense
+      hmatrix.n = point_cloud.getDataSetSize();
+      if (prm->hmatrix_parameters.leaf_size >= hmatrix.n)
+        prm->hmatrix_parameters.leaf_size = hmatrix.n;
+      t_tree = MPI_Wtime();
+
+      buildDistributedBasisTreeStructure(hmatrix.basis_tree,
+                                         kdtree,
+                                         prm->hmatrix_parameters.n_slices,
+                                         handle);
+      std::vector<int> level_slices(kdtree.getDepth(),
+                                    prm->hmatrix_parameters.n_slices);
+      H2OpusWrappers::BoxEntryFEMGenerator<VariableFD<dim>, dim>
+        entry_generator(serial_dof_handler, generator);
+      generateDistributedBasisTreeEntries<
+        H2OpusWrappers::BoxEntryFEMGenerator<VariableFD<dim>, dim>>(
+        hmatrix.basis_tree,
+        kdtree,
+        entry_generator,
+        prm->hmatrix_parameters.n_slices,
+        handle);
+      // serial_dof_handler.clear();
 
 
-  buildDistributedBasisTreeStructure(hmatrix.basis_tree,
-                                     kdtree,
-                                     prm->hmatrix_parameters.n_slices,
-                                     handle);
-  std::vector<int> level_slices(kdtree.getDepth(),
-                                prm->hmatrix_parameters.n_slices);
-  H2OpusWrappers::BoxEntryFEMGenerator<VariableFD<dim>, dim> entry_generator(
-    serial_dof_handler, generator);
-  generateDistributedBasisTreeEntries<
-    H2OpusWrappers::BoxEntryFEMGenerator<VariableFD<dim>, dim>>(
-    hmatrix.basis_tree,
-    kdtree,
-    entry_generator,
-    prm->hmatrix_parameters.n_slices,
-    handle);
-  // serial_dof_handler.clear();
+      BasisTree complete_tree;
+      complete_tree.generateStructureFromKDTree(kdtree,
+                                                0,
+                                                true,
+                                                kdtree.getDepth());
+      buildDistributedHNodeTreeStructure(kdtree,
+                                         admissibility,
+                                         hmatrix.hnodes,
+                                         hmatrix.basis_tree,
+                                         complete_tree,
+                                         prm->hmatrix_parameters.leaf_size,
+                                         handle);
+      generateDistributedHNodeTreeEntries<
+        H2OpusWrappers::BoxEntryFEMGenerator<VariableFD<dim>, dim>>(
+        entry_generator,
+        hmatrix.hnodes,
+        hmatrix.basis_tree,
+        kdtree,
+        complete_tree,
+        prm->hmatrix_parameters.n_slices,
+        handle);
+
+      generateCompressedBasisTreeStructure(hmatrix, complete_tree, handle);
+      // the vertex cloud contains all vertices in their natural order
+      hmatrix_point_vertex.resize(n_active_dofs);
+      for (unsigned int v = 0; v < n_active_dofs; ++v)
+        hmatrix_point_vertex[v] = point_cloud.get_active_index(v);
+    }
 
 
-  BasisTree complete_tree;
-  complete_tree.generateStructureFromKDTree(kdtree, 0, true, kdtree.getDepth());
-  buildDistributedHNodeTreeStructure(kdtree,
-                                     admissibility,
-                                     hmatrix.hnodes,
-                                     hmatrix.basis_tree,
-                                     complete_tree,
-                                     prm->hmatrix_parameters.leaf_size,
-                                     handle);
-  generateDistributedHNodeTreeEntries<
-    H2OpusWrappers::BoxEntryFEMGenerator<VariableFD<dim>, dim>>(
-    entry_generator,
-    hmatrix.hnodes,
-    hmatrix.basis_tree,
-    kdtree,
-    complete_tree,
-    prm->hmatrix_parameters.n_slices,
-    handle);
-
-  generateCompressedBasisTreeStructure(hmatrix, complete_tree, handle);
-
-
-  if (prm->triangulation_parameters.domain_type == "graded_rectangle" && 
+  if (prm->triangulation_parameters.domain_type == "graded_rectangle" &&
       Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
     GridTools::write_graded_rectangle_msh(
       "graded_rectangle.msh",
@@ -911,8 +1167,11 @@ MPIVariableOrder<dim>::assemble_system()
       prm->triangulation_parameters.n_global_refinements);
 
   MPI_Barrier(mpi_communicator);
-  run_time += MPI_Wtime();
-  pcout << "Hmatrix constructed in " << run_time << "s" << std::endl;
+  const double t_end = MPI_Wtime();
+  pcout << "Hmatrix constructed in " << t_end - t_start << "s (tree "
+        << t_tree - t_start << " s, entries " << t_end - t_tree << " s, "
+        << (region_aware_h2() ? "region-aware" : "global kernel") << ")"
+        << std::endl;
 
   double mem[3];
   mem[0] = hmatrix.getLocalDenseMemoryUsage();
@@ -928,11 +1187,14 @@ MPIVariableOrder<dim>::assemble_system()
         mem[1],
         mem[2]);
     }
-  H2Opus_Real hmatrix_norm =
-    distributed_hmatrix_norm<H2Opus_Real, H2OPUS_HWTYPE_CPU>(hmatrix,
-                                                             20,
-                                                             handle);
-  pcout << "HMATRIX NORM: " << hmatrix_norm << std::endl;
+  if (compute_hmatrix_norms)
+    {
+      H2Opus_Real hmatrix_norm =
+        distributed_hmatrix_norm<H2Opus_Real, H2OPUS_HWTYPE_CPU>(hmatrix,
+                                                                 20,
+                                                                 handle);
+      pcout << "HMATRIX NORM: " << hmatrix_norm << std::endl;
+    }
   h2opusDestroyDistributedHandle(handle);
 
 
@@ -1070,7 +1332,8 @@ MPIVariableOrder<dim>::mpi_compute_density_values()
   MPI_Barrier(MPI_COMM_WORLD);
 
 
-  double                                          run_time = 0;
+  const double                                    t_start = MPI_Wtime();
+  double                                          t_tree  = t_start;
   H2OpusWrappers::SharedQuadraturePointCloud<dim> point_cloud(
     quad_points_and_weights,
     n_quad_points,
@@ -1080,7 +1343,52 @@ MPIVariableOrder<dim>::mpi_compute_density_values()
   const unsigned int n_points = point_cloud.getDataSetSize();
   TH2OpusKDTree<double, H2OPUS_HWTYPE_CPU> kdtree(
     &point_cloud, prm->fmm_parameters.n_bodies_per_leaf);
-  kdtree.buildKDtreeMedianSplit();
+
+  // Region-aware density (default): the cluster tree separates the regions
+  // (user indices of the cells of the quadrature points) below the levels of
+  // the MPI branches, admissible blocks join single-region clusters only, and
+  // their coupling matrices use the kernel of the region pair.
+  const bool                        region_aware = region_aware_h2();
+  H2OpusWrappers::RegionClusterTree region_tree;
+  std::vector<int>                  point_region;
+  if (region_aware)
+    {
+      point_region.resize(n_quad_points);
+      unsigned int c = 0;
+      for (const auto &cell : serial_triangulation.active_cell_iterators())
+        {
+          for (unsigned int q = 0; q < quadrature_formula.size(); ++q)
+            point_region[c * quadrature_formula.size() + q] =
+              cell->user_index();
+          ++c;
+        }
+      TH2OpusKDTree<double, H2OPUS_HWTYPE_CPU> median_tree(
+        &point_cloud, prm->fmm_parameters.n_bodies_per_leaf);
+      median_tree.buildKDtreeMedianSplit();
+      const auto groups = H2OpusWrappers::get_kdtree_level_groups(
+        median_tree, mpi_partition_levels(mpi_communicator));
+      region_tree = H2OpusWrappers::build_region_cluster_tree(
+        point_cloud,
+        point_region,
+        groups,
+        prm->fmm_parameters.n_bodies_per_leaf);
+      H2OpusWrappers::build_region_kdtree(kdtree, region_tree, point_region);
+      // single-point (or collinear) leaves of small region fragments have
+      // degenerate boxes, whose Chebyshev nodes would coincide
+      double diam = 0;
+      for (int d = 0; d < dim; ++d)
+        {
+          double lo, hi;
+          kdtree.getBoundingBoxComponent(0, d, lo, hi);
+          diam = std::max(diam, hi - lo);
+        }
+      H2OpusWrappers::inflate_degenerate_bounding_boxes(kdtree, 1e-6 * diam);
+      print_region_tree_info(
+        pcout, "density", kdtree, region_tree.node_region, point_region);
+    }
+  else
+    kdtree.buildKDtreeMedianSplit();
+  t_tree = MPI_Wtime();
 
   pcout << "QUAD KDtree Info:\n";
   pcout << "    Leaf size: " << kdtree.getLeafSize() << std::endl;
@@ -1101,7 +1409,15 @@ MPIVariableOrder<dim>::mpi_compute_density_values()
   const bool legacy_density = std::getenv("DENSITY_LEGACY") != nullptr;
   VariableQuadFD<dim>        generator(prm);
   generator.set_exclude_attached_cells(legacy_density);
-  H2OpusBoxEdgeAdmissibility admissibility(prm->fmm_parameters.eta);
+  H2OpusBoxEdgeAdmissibility                 global_admissibility(
+    prm->fmm_parameters.eta);
+  H2OpusWrappers::RegionBoxEdgeAdmissibility region_admissibility(
+    prm->fmm_parameters.eta,
+    region_tree.node_region,
+    std::pow((double)prm->fmm_parameters.n_slices, 2 * dim));
+  H2OpusAdmissibility &admissibility =
+    region_aware ? static_cast<H2OpusAdmissibility &>(region_admissibility) :
+                   static_cast<H2OpusAdmissibility &>(global_admissibility);
 
   DistributedHMatrix        quadhmatrix(n_points);
   distributedH2OpusHandle_t handle;
@@ -1113,7 +1429,8 @@ MPIVariableOrder<dim>::mpi_compute_density_values()
   std::vector<int> level_slices(kdtree.getDepth(),
                                 prm->fmm_parameters.n_slices);
   H2OpusWrappers::BoxEntrySharedQuadGenerator<VariableQuadFD<dim>, dim>
-    entry_generator(generator);
+    entry_generator(generator,
+                    region_aware ? &region_tree.node_region : nullptr);
   generateDistributedBasisTreeEntries<
     H2OpusWrappers::BoxEntrySharedQuadGenerator<VariableQuadFD<dim>, dim>>(
     quadhmatrix.basis_tree,
@@ -1142,7 +1459,7 @@ MPIVariableOrder<dim>::mpi_compute_density_values()
   generateCompressedBasisTreeStructure(quadhmatrix, complete_tree, handle);
 
 
-  if (prm->triangulation_parameters.domain_type == "graded_rectangle" && 
+  if (prm->triangulation_parameters.domain_type == "graded_rectangle" &&
       Utilities::MPI::this_mpi_process(mpi_communicator) == 0)
     GridTools::write_graded_rectangle_msh(
       "graded_rectangle.msh",
@@ -1151,8 +1468,11 @@ MPIVariableOrder<dim>::mpi_compute_density_values()
       prm->triangulation_parameters.n_global_refinements);
 
   MPI_Barrier(mpi_communicator);
-  run_time += MPI_Wtime();
-  pcout << "Hmatrix constructed in " << run_time << "s" << std::endl;
+  const double t_built = MPI_Wtime();
+  pcout << "Hmatrix constructed in " << t_built - t_start << "s (tree "
+        << t_tree - t_start << " s, entries " << t_built - t_tree << " s, "
+        << (region_aware ? "region-aware" : "global kernel") << ")"
+        << std::endl;
 
   double mem[3];
   mem[0] = quadhmatrix.getLocalDenseMemoryUsage();
@@ -1163,11 +1483,14 @@ MPIVariableOrder<dim>::mpi_compute_density_values()
   pcout << "quadHmatrix memory usage before compression:" << mem[0]
         << " (dense) " << mem[1] << " (low rank) " << mem[2] << " GB (total)"
         << std::endl;
-  H2Opus_Real hmatrix_norm =
-    distributed_hmatrix_norm<H2Opus_Real, H2OPUS_HWTYPE_CPU>(quadhmatrix,
-                                                             20,
-                                                             handle);
-  pcout << "HMATRIX NORM: " << hmatrix_norm << std::endl;
+  if (compute_hmatrix_norms)
+    {
+      H2Opus_Real hmatrix_norm =
+        distributed_hmatrix_norm<H2Opus_Real, H2OPUS_HWTYPE_CPU>(quadhmatrix,
+                                                                 20,
+                                                                 handle);
+      pcout << "HMATRIX NORM: " << hmatrix_norm << std::endl;
+    }
 
   // // Compress matrix
   // distributed_horthog(quadhmatrix, handle);
@@ -1297,7 +1620,9 @@ MPIVariableOrder<dim>::mpi_compute_density_values()
     pcout << "   density: attached-cell pairs "
           << (legacy_density ? "excluded in dense blocks only (legacy)" :
                                "removed exactly")
-          << std::endl;
+          << " (H2 product and attached pairs "
+          << Utilities::MPI::max(MPI_Wtime() - t_built, mpi_communicator)
+          << " s)" << std::endl;
 
     // DENSITY_DIRECT_CHECK=<max points>: compare with the direct O(N^2) sum
     // on a sample of points when the cloud has at most that many points.
@@ -1488,25 +1813,29 @@ MPIVariableOrder<dim>::vmult(TrilinosWrappers::MPI::Vector       &dst,
   relevant_src = src_temp;
   for (unsigned int i = 0; i < nl; ++i)
     {
-      const unsigned int ind = v_to_d_map.at(local_index_map[i]);
-      x[i]                   = relevant_src[ind];
+      // H2 point -> vertex (the pieces of a vertex share its value)
+      const unsigned int ind =
+        v_to_d_map.at(hmatrix_point_vertex[local_index_map[i]]);
+      x[i] = relevant_src[ind];
     }
 
   distributed_hgemv(
     1.0, hmatrix, vec_ptr(x), nl, 0.0, vec_ptr(y), nl, 1, handle);
 
+  // the rows of the pieces of a vertex (possibly on several ranks) add up
   TrilinosWrappers::MPI::Vector temp(locally_owned_dofs, mpi_communicator);
   temp = 0;
-  std::vector<unsigned int> indices(nl);
-  std::vector<double>       values(nl);
+  std::vector<types::global_dof_index> indices(nl);
+  std::vector<double>                  values(nl);
   for (unsigned int i = 0; i < nl; ++i)
     {
-      const unsigned int ind = v_to_d_map.at(local_index_map[i]);
-      indices[i]             = ind;
-      values[i]              = y[i];
+      const unsigned int ind =
+        v_to_d_map.at(hmatrix_point_vertex[local_index_map[i]]);
+      indices[i] = ind;
+      values[i]  = y[i];
     }
-  temp.set(indices, values);
-  temp.compress(VectorOperation::insert);
+  temp.add(indices, values);
+  temp.compress(VectorOperation::add);
 
   temp *= -2.0;
   dst += temp;

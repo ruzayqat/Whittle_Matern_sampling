@@ -1060,8 +1060,19 @@ namespace FDAssembler
     CellAssemblingScratchData<dim>                               &scratch,
     PerTaskData<dim>                                             &task)
   {
-    auto         prm   = scratch.prm;
-    const double s_max = prm->fractional_order_parameters.max_order;
+    auto       prm        = scratch.prm;
+    const auto user_index = cell->user_index();
+    // Order of the graded substitutions: the global maximum, or (local mode)
+    // the largest order on this cell, which removes the residual powers of
+    // the transformed integrand for a cell with constant order.
+    double s_max = prm->fractional_order_parameters.max_order;
+    if (prm->local_duffy_order)
+      {
+        s_max = prm->fractional_power_value(user_index, cell->center());
+        for (unsigned int v = 0; v < 3; ++v)
+          s_max = std::max(s_max, prm->fractional_power_value(user_index, cell->vertex(v)));
+        s_max = std::min(s_max, 1.0 - 1e-9);
+      }
     // const double s_min = prm->fractional_order_parameters.min_order;
 
     // initialize the task data including the DoF index for each vertex.
@@ -1069,7 +1080,6 @@ namespace FDAssembler
     task.dof_indices.resize(3);
     task.active_dof_indices.resize(3);
 
-    const auto user_index = cell->user_index();
 
     if (cell->material_id() == 1)
       return;

@@ -211,6 +211,16 @@ public:
   void
   assemble_system();
 
+  // The three parts of assemble_system(): weighted mass matrix from the
+  // density values at the locally owned quadrature points, near-field (Duffy)
+  // matrix, and far-field H2 coupling matrix.
+  void
+  assemble_far_field_mass(const std::vector<double> &quad_values);
+  void
+  assemble_near_field();
+  void
+  assemble_far_field_hmatrix();
+
   void
   assemble_complement();
 
@@ -258,6 +268,21 @@ protected:
   dealii::Triangulation<dim> serial_triangulation;
   dealii::DoFHandler<dim>    serial_dof_handler;
   mutable DistributedHMatrix hmatrix;
+  // Serial vertex of every point (row) of the far-field coupling H2 matrix:
+  // the vertex itself for the vertex cloud (H2_REGION_TREE=0), the vertex of
+  // the piece (vertex, region) for the region-aware cloud.  Several pieces of
+  // one vertex add up.
+  std::vector<unsigned int> hmatrix_point_vertex;
+  // Print the 2-norm estimates of the H2 matrices (20 power iterations each,
+  // diagnostics only; the TLR likelihood switches them off).
+  bool compute_hmatrix_norms = true;
+
+  // Region-aware H2 matrices (default): clusters of one region in admissible
+  // blocks, region-pair kernels in their coupling matrices.  H2_REGION_TREE=0
+  // restores the median-split trees with the global kernel of the prm file in
+  // all admissible blocks.
+  static bool
+  region_aware_h2();
 
   dealii::AffineConstraints<double>         far_field_constraints;
   dealii::TrilinosWrappers::SparsityPattern far_field_sp;

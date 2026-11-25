@@ -88,6 +88,8 @@ VariableKernelFD<dim>::kernel_value(const Point<dim> &px,
                                     unsigned int      user_index_y) const
 {
   const Tensor<1, dim> R = px - py;
+  if (prm->fast_kernel && user_index_x < 16 && user_index_y < 16)
+    return prm->fast_kernel(R.norm(), user_index_x, user_index_y);
   const double power = average_power(prm, px, py, user_index_x, user_index_y);
 
   const double kappa = average_kappa(prm, px, py, user_index_x, user_index_y);
@@ -122,6 +124,8 @@ DesingularizedVariableKernel<dim>::kernel_value(const Point<dim> &px,
 
   const Tensor<1, dim> R        = px - py;
   const double         distance = R.norm();
+  if (prm->fast_desingularized_kernel && user_index_x < 16 && user_index_y < 16)
+    return prm->fast_desingularized_kernel(distance, user_index_x, user_index_y);
   const double power = average_power(prm, px, py, user_index_x, user_index_y);
   const double kappa = average_kappa(prm, px, py, user_index_x, user_index_y);
   const double nu    = dim / 2. + power;
@@ -195,6 +199,40 @@ VariableFD<dim>::operator()(double *x, double *y) const
     {
       return 0;
     }
+}
+
+
+template <int dim>
+double
+VariableFD<dim>::region_kernel(const double      *x,
+                               const double      *y,
+                               const unsigned int a,
+                               const unsigned int b) const
+{
+  Point<dim> px, py;
+  for (unsigned int d = 0; d < dim; ++d)
+    {
+      px[d] = x[d];
+      py[d] = y[d];
+    }
+  return px.distance(py) != 0 ? kernel.kernel_value(px, py, a, b) : 0;
+}
+
+
+template <int dim>
+double
+VariableQuadFD<dim>::region_kernel(const double      *x,
+                                   const double      *y,
+                                   const unsigned int a,
+                                   const unsigned int b) const
+{
+  Point<dim> px, py;
+  for (unsigned int d = 0; d < dim; ++d)
+    {
+      px[d] = x[d];
+      py[d] = y[d];
+    }
+  return px.distance(py) != 0 ? kernel.kernel_value(px, py, a, b) : 0;
 }
 
 

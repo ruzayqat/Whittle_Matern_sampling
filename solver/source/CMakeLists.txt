@@ -29,7 +29,13 @@ set(_mpi_sources
 	spde_utilities.cc
 	singular_integral_tools.cc
 	inverse_matrix.cc
+	tlr_likelihood.cc
+	tlr_cholesky.cc
+	tlr_kernels.cc
 )
+
+# SIMD kernels of the direct assembly (AVX2 intrinsics + libmvec log/exp).
+set_source_files_properties(tlr_kernels.cc PROPERTIES COMPILE_OPTIONS "-O3;-march=x86-64-v3")
 
 file(GLOB_RECURSE _headers ../include/*.h)
 
@@ -38,6 +44,14 @@ set(_deps
 	${GMSH_LIBRARY}
 	Eigen3::Eigen
 )
+# MKL (gfortran LP64 interface, GNU OpenMP threading) and OpenMP: used by the
+# H2OPUS TLR module and the TLR likelihood (tlr_likelihood.cc).
+if(DEFINED ENV{MKLROOT})
+  set(_mkl_lib "$ENV{MKLROOT}/lib/intel64")
+  list(APPEND _deps ${_mkl_lib}/libmkl_gf_lp64.so ${_mkl_lib}/libmkl_gnu_thread.so ${_mkl_lib}/libmkl_core.so)
+endif()
+find_package(OpenMP REQUIRED)
+list(APPEND _deps OpenMP::OpenMP_CXX)
 
 add_library(${_target} SHARED ${_sources} ${_headers})
 add_library(mpi-${_target} SHARED ${_mpi_sources} ${_headers})
@@ -69,6 +83,12 @@ target_link_libraries(mpi_main_covariance mpi-${_target})
 add_executable(mpi_main_likelihood mpi_main_likelihood.cc)
 deal_ii_setup_target(mpi_main_likelihood)
 target_link_libraries(mpi_main_likelihood mpi-${_target})
+
+# Scalable TLR likelihood server (Section 4, Algorithm 1); needs MKL (BLAS,
+# LAPACKE) and OpenMP for the shared-memory TLR phases.
+add_executable(mpi_main_tlr_mle mpi_main_tlr_mle.cc)
+deal_ii_setup_target(mpi_main_tlr_mle)
+target_link_libraries(mpi_main_tlr_mle mpi-${_target})
 
 add_executable(mpi_main_ellipse mpi_main_ellipse.cc)
 deal_ii_setup_target(mpi_main_ellipse)
