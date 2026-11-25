@@ -382,6 +382,7 @@ private:
   std::vector<std::vector<double>>         F_cat;
   std::vector<std::vector<ProductSegment>> F_seg;
   std::vector<int>                         F_rho;
+  std::vector<int>                         near_rank_guess; // near-tile ranks of the last outer step
   double sec_tiles_near = 0, sec_tiles_far = 0, sec_tiles_svd = 0;
 
   void
@@ -405,6 +406,10 @@ private:
   // exact diagonal tiles of Q = A M^{-1} A from TLR(A~), and tq
   void
   q_diagonal_tiles_tlr(std::vector<std::vector<double>> &D, std::vector<double> &tq_out) const;
+  // exact tile (i, j), i > j, of Q~ = diag(tq) Q diag(tq) from TLR(A~) (b x b,
+  // column-major); Wd = diag(A) M^{-1}; Y: scratch
+  void
+  q_tile_exact_tlr(int i, int j, const std::vector<double> &Wd, double *C, std::vector<double> &Y) const;
   // dense A (tile order, Np x Np) from TLR(A~) (validation, sampling)
   void
   expand_dense_A(std::vector<double> &A) const;

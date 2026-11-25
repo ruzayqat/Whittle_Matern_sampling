@@ -1362,11 +1362,23 @@ MPIVariableOrder<dim>::mpi_compute_density_values()
               cell->user_index();
           ++c;
         }
-      TH2OpusKDTree<double, H2OPUS_HWTYPE_CPU> median_tree(
-        &point_cloud, prm->fmm_parameters.n_bodies_per_leaf);
+      // The level of the MPI branches must exist in the median tree: a small
+      // problem on many ranks gets smaller leaves there (the region tree below
+      // uses n_bodies_per_leaf again; unchanged unless n_points < 2^(levels+1)
+      // n_bodies_per_leaf).
+      const int levels      = mpi_partition_levels(mpi_communicator);
+      const int median_leaf = std::max<int>(
+        1,
+        std::min<int>(prm->fmm_parameters.n_bodies_per_leaf,
+                      (int)(n_points >> (levels + 1))));
+      TH2OpusKDTree<double, H2OPUS_HWTYPE_CPU> median_tree(&point_cloud,
+                                                          median_leaf);
       median_tree.buildKDtreeMedianSplit();
-      const auto groups = H2OpusWrappers::get_kdtree_level_groups(
-        median_tree, mpi_partition_levels(mpi_communicator));
+      AssertThrow(median_tree.getDepth() > levels,
+                  ExcMessage("too few quadrature points for the number of "
+                             "MPI ranks"));
+      const auto groups =
+        H2OpusWrappers::get_kdtree_level_groups(median_tree, levels);
       region_tree = H2OpusWrappers::build_region_cluster_tree(
         point_cloud,
         point_region,

@@ -146,6 +146,57 @@ namespace
     return k;
   }
 
+  // Truncated SVD of a dense b x b tile (absolute truncation eps, as
+  // compress_dense) by an adaptive randomized range finder: Gaussian test
+  // matrix of k columns (fixed seed per tile), Q = orth(T Omega), SVD of Q^T T;
+  // k is doubled while the rank found exceeds k - 8, dense SVD once 2k >= b.
+  int
+  compress_dense_rand(const int                b,
+                      const double            *T,
+                      const double             eps,
+                      int                      k,
+                      const int                tile,
+                      const unsigned long long seed,
+                      std::vector<double>     &U,
+                      std::vector<double>     &V)
+  {
+    k = std::max(16, k);
+    while (2 * k < b)
+      {
+        std::vector<double> Om((size_t)b * k), Y((size_t)b * k), tau(k);
+        fill_gaussian(Om.data(), b, 0, k, tile, seed);
+        cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, b, k, b, 1.0, T, b, Om.data(), b, 0.0, Y.data(), b);
+        LAPACKE_dgeqrf(LAPACK_COL_MAJOR, b, k, Y.data(), b, tau.data());
+        LAPACKE_dorgqr(LAPACK_COL_MAJOR, b, k, k, Y.data(), b, tau.data());
+        std::vector<double> B((size_t)k * b), S(k), Ub((size_t)k * k), Vt((size_t)k * b);
+        cblas_dgemm(CblasColMajor, CblasTrans, CblasNoTrans, k, b, b, 1.0, Y.data(), b, T, b, 0.0, B.data(), k);
+        LAPACKE_dgesdd(LAPACK_COL_MAJOR, 'S', k, b, B.data(), k, S.data(), Ub.data(), k, Vt.data(), k);
+        int r = 0;
+        while (r < k && S[r] > eps)
+          ++r;
+        if (r > k - 8)
+          {
+            k *= 2;
+            continue;
+          }
+        U.assign((size_t)b * r, 0.0);
+        V.assign((size_t)b * r, 0.0);
+        if (r == 0)
+          return 0;
+        std::vector<double> UbS((size_t)k * r);
+        for (int c = 0; c < r; ++c)
+          for (int a = 0; a < k; ++a)
+            UbS[a + (size_t)k * c] = Ub[a + (size_t)k * c] * S[c];
+        cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, b, r, k, 1.0, Y.data(), b, UbS.data(), k, 0.0,
+                    U.data(), b);
+        for (int c = 0; c < r; ++c)
+          for (int a = 0; a < b; ++a)
+            V[a + (size_t)b * c] = Vt[c + (size_t)k * a];
+        return r;
+      }
+    return compress_dense(b, T, eps, U, V);
+  }
+
   struct PointSet : public H2OpusDataSet<double>
   {
     const double *c  = nullptr;
@@ -1250,11 +1301,14 @@ TLRLikelihood<dim>::assemble_tlr_Q_alg1()
   for (int j = 0; j < nb; ++j)
     for (int i = j + 1; i < nb; ++i)
       todo.emplace_back(i, j);
-  int round = 0;
+  int                              round = 0;
+  std::vector<std::pair<int, int>> exact_tiles; // h2 route: tiles beyond the sketch width
+  double                           t_exact = 0;
   while (!todo.empty())
     {
-      std::vector<int> need(nb, 0);
-      const auto       tt = Clock::now();
+      std::vector<int>  need(nb, 0);
+      std::vector<char> tneed(todo.size(), 0);
+      const auto        tt = Clock::now();
 #pragma omp parallel
       {
         mkl_set_num_threads_local(1);
@@ -1263,6 +1317,7 @@ TLRLikelihood<dim>::assemble_tlr_Q_alg1()
           {
             int ni = 0, nj = 0;
             build_tile(todo[t].first, todo[t].second, ni, nj);
+            tneed[t] = (ni || nj);
             if (ni)
               {
 #pragma omp atomic write
@@ -1277,6 +1332,35 @@ TLRLikelihood<dim>::assemble_tlr_Q_alg1()
         mkl_set_num_threads_local(0);
       }
       t_tiles += seconds_since(tt);
+      if (tlr_route)
+        {
+          // h2 route: no re-sketching of whole block columns; the few tiles
+          // whose rank reaches the sketch width are computed exactly from
+          // TLR(A~) (q_tile_exact_tlr) and compressed to eps_Q
+          for (size_t t = 0; t < todo.size(); ++t)
+            if (tneed[t])
+              exact_tiles.push_back(todo[t]);
+          const auto          te = Clock::now();
+          std::vector<double> Wd(Np);
+          for (int pos = 0; pos < Np; ++pos)
+            Wd[pos] = dA[pos] * dA[pos] * minv[pos];
+#pragma omp parallel
+          {
+            mkl_set_num_threads_local(1);
+            std::vector<double> C((size_t)b * b), Y;
+#pragma omp for schedule(dynamic, 1)
+            for (size_t t = 0; t < exact_tiles.size(); ++t)
+              {
+                const int    i = exact_tiles[t].first, j = exact_tiles[t].second;
+                const size_t id = (size_t)i + (size_t)nb * j;
+                q_tile_exact_tlr(i, j, Wd, C.data(), Y);
+                Qt.R[id] = compress_dense_rand(b, C.data(), eps, 2 * kc[j], (int)id, seed, Qt.U[id], Qt.V[id]);
+              }
+            mkl_set_num_threads_local(0);
+          }
+          t_exact = seconds_since(te);
+          break;
+        }
       std::vector<int> cols, knew;
       for (int j = 0; j < nb; ++j)
         if (need[j] && kc[j] < b)
@@ -1321,7 +1405,11 @@ TLRLikelihood<dim>::assemble_tlr_Q_alg1()
     std::cout << "[tlr] Algorithm 1: " << round << " adaptive rounds, mean sketch width " << ksum / nb
               << ", tile rank mean " << info.rank_mean_Q << " max " << mx << ", " << info.mem_tlrQ_gb
               << " GB (diagonal tiles " << t_diag << " s, sketches " << t_sketch << " s, tile reconstruction "
-              << t_tiles << " s)" << std::endl;
+              << t_tiles << " s";
+    if (tlr_route)
+      std::cout << ", " << exact_tiles.size() << " tiles beyond the sketch width computed exactly " << t_exact
+                << " s";
+    std::cout << ")" << std::endl;
   }
   info.sec_alg1 = seconds_since(t0);
 }
@@ -3207,14 +3295,22 @@ TLRLikelihood<dim>::build_tlr_A()
         for (int c = 0; c < b; ++c)
           for (int r = 0; r < b; ++r)
             T[r + (size_t)b * c] /= dA[I * b + r] * dA[J * b + c];
-        const size_t id = (size_t)I + (size_t)nb * J;
-        At.R[id]        = compress_dense(b, T, settings.eps_tiles, At.U[id], At.V[id]);
+        const size_t id    = (size_t)I + (size_t)nb * J;
+        const int    guess = near_rank_guess.empty() ? 48 : near_rank_guess[id] + 16;
+        At.R[id] = compress_dense_rand(b, T, settings.eps_tiles, guess, (int)id, 20261124ULL, At.U[id], At.V[id]);
         std::vector<double>().swap(NT[t]);
       }
     mkl_set_num_threads_local(0);
   }
   sec_tiles_svd = seconds_since(ts);
   NT.clear();
+  // ranks of the near tiles: initial widths of the next outer step
+  near_rank_guess.assign((size_t)nb * nb, 0);
+  for (const size_t t : offd)
+    {
+      const size_t id     = (size_t)near_pairs[t].first + (size_t)nb * near_pairs[t].second;
+      near_rank_guess[id] = At.R[id];
+    }
 
   // 4. admissible tiles: A~_IJ = -2 (Da_I^{-1} Phi_I) G (Da_J^{-1} Phi_J)^T
   //    with G the kernels of the user-index pairs at the Chebyshev node
@@ -3378,7 +3474,7 @@ TLRLikelihood<dim>::build_tlr_A()
             << " max " << rm_far << ", " << sec_tiles_far << " s), " << offd.size()
             << " near off-diagonal by quadrature (rank mean " << (offd.empty() ? 0.0 : rs_near / offd.size())
             << " max " << rm_near << "; quadrature incl. the " << nb << " diagonal tiles " << sec_tiles_near
-            << " s, SVD " << sec_tiles_svd << " s), " << mem * 8 / 1e9 << " GB, total " << seconds_since(t0)
+            << " s, randomized compression " << sec_tiles_svd << " s), " << mem * 8 / 1e9 << " GB, total " << seconds_since(t0)
             << " s (geometry " << sec_geom << " s)" << std::endl;
 }
 
@@ -3452,7 +3548,12 @@ TLRLikelihood<dim>::tlr_apply(const int K, const double *In, const int ldi, doub
 {
   if (K <= 0)
     return;
-  const int                        cw = std::min(K, 4096), wb = 256;
+  // column chunks: the partial products T of one chunk take <= ~8 GB
+  size_t rho_sum = 0;
+  for (int s = 0; s < nb; ++s)
+    rho_sum += F_rho[s];
+  const int wb = 256;
+  const int cw = std::min<long>(K, std::max<long>(wb, std::min<long>(4096, (long)(1e9 / std::max<size_t>(rho_sum, 1)) / wb * wb)));
   std::vector<std::vector<double>> T(nb);
   for (int c0 = 0; c0 < K; c0 += cw)
     {
@@ -3612,6 +3713,84 @@ TLRLikelihood<dim>::q_diagonal_tiles_tlr(std::vector<std::vector<double>> &D, st
     for (int c = 0; c < b; ++c)
       for (int r = 0; r < b; ++r)
         D[j][r + (size_t)b * c] *= tq_out[j * b + r] * tq_out[j * b + c];
+}
+
+
+// Exact tile (i, j), i > j, of Q~ = diag(tq) Da C Da diag(tq) with
+// C = sum_k A~_ik W_k A~_kj, W = Da M^{-1} Da (Wd = its diagonal), from
+// TLR(A~): the terms k = i and k = j use the dense diagonal tiles, every
+// other common partner k of i and j gives (i-side) [(k-side)^T W_k (k-side')]
+// (j-side)^T, accumulated as one GEMM with F_j^T.
+template <int dim>
+void
+TLRLikelihood<dim>::q_tile_exact_tlr(const int                  i,
+                                     const int                  j,
+                                     const std::vector<double> &Wd,
+                                     double                    *C,
+                                     std::vector<double>       &Y) const
+{
+  const size_t bb = (size_t)b * b;
+  std::fill(C, C + bb, 0.0);
+  const size_t id  = (size_t)i + (size_t)nb * j;
+  const int    rij = At.R[id];
+  if (rij > 0)
+    {
+      // D_i W_i U_ij V_ij^T + U_ij V_ij^T W_j D_j
+      std::vector<double> X((size_t)b * rij), Z((size_t)b * rij);
+      const double       *Uij = At.U[id].data(), *Vij = At.V[id].data();
+      for (int c = 0; c < rij; ++c)
+        for (int a = 0; a < b; ++a)
+          X[a + (size_t)b * c] = Wd[i * b + a] * Uij[a + (size_t)b * c];
+      cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, b, rij, b, 1.0, At.D[i].data(), b, X.data(), b, 0.0,
+                  Z.data(), b);
+      cblas_dgemm(CblasColMajor, CblasNoTrans, CblasTrans, b, b, rij, 1.0, Z.data(), b, Vij, b, 1.0, C, b);
+      for (int c = 0; c < rij; ++c)
+        for (int a = 0; a < b; ++a)
+          X[a + (size_t)b * c] = Wd[j * b + a] * Vij[a + (size_t)b * c];
+      cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, b, rij, b, 1.0, At.D[j].data(), b, X.data(), b, 0.0,
+                  Z.data(), b);
+      cblas_dgemm(CblasColMajor, CblasNoTrans, CblasTrans, b, b, rij, 1.0, Uij, b, Z.data(), b, 1.0, C, b);
+    }
+  const int rho_j = F_rho[j];
+  if (rho_j > 0)
+    {
+      std::vector<int> seg_i(nb, -1);
+      for (size_t k = 0; k < F_seg[i].size(); ++k)
+        seg_i[F_seg[i][k].partner] = (int)k;
+      Y.assign((size_t)b * rho_j, 0.0);
+      bool                any = false;
+      std::vector<double> WF, M;
+      for (const auto &sj : F_seg[j])
+        {
+          const int k = sj.partner;
+          if (k == i || seg_i[k] < 0)
+            continue;
+          const auto   &si  = F_seg[i][seg_i[k]];
+          const int     r1  = si.rank, r2 = sj.rank;
+          const double *Fk1 = F_cat[k].data() + (size_t)b * si.off_partner; // k-side of tile {i, k}
+          const double *Fk2 = F_cat[k].data() + (size_t)b * sj.off_partner; // k-side of tile {k, j}
+          WF.resize((size_t)b * r2);
+          for (int c = 0; c < r2; ++c)
+            for (int a = 0; a < b; ++a)
+              WF[a + (size_t)b * c] = Wd[k * b + a] * Fk2[a + (size_t)b * c];
+          M.resize((size_t)r1 * r2);
+          cblas_dgemm(CblasColMajor, CblasTrans, CblasNoTrans, r1, r2, b, 1.0, Fk1, b, WF.data(), b, 0.0, M.data(),
+                      r1);
+          cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, b, r2, r1, 1.0,
+                      F_cat[i].data() + (size_t)b * si.off_self, b, M.data(), r1, 0.0,
+                      Y.data() + (size_t)b * sj.off_self, b);
+          any = true;
+        }
+      if (any)
+        cblas_dgemm(CblasColMajor, CblasNoTrans, CblasTrans, b, b, rho_j, 1.0, Y.data(), b, F_cat[j].data(), b, 1.0,
+                    C, b);
+    }
+  for (int c = 0; c < b; ++c)
+    {
+      const double sc = dA[j * b + c] * tq[j * b + c];
+      for (int a = 0; a < b; ++a)
+        C[a + (size_t)b * c] *= dA[i * b + a] * tq[i * b + a] * sc;
+    }
 }
 
 
