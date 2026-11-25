@@ -39,3 +39,10 @@ solver/resources/latex/*_sol_conv.png
 # nested-disk MLE runs (inverse_problem/mle/nested_profile_mu.py)
 inverse_problem/mle/work_nested/
 inverse_problem/mle/work_fine/
+
+# 1d_matern: track only the MATLAB code of the one-dimensional experiments. Data (Data/, *.txt), figures,
+# notes and the third-party export_fig package (the scripts download it) stay local.
+1d_matern/*
+!1d_matern/*.m
+1d_matern/my_saved_pathdef.m
+1d_matern/parfor_progress.m
