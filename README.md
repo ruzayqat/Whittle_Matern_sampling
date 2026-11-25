@@ -5,7 +5,7 @@ with Spatially Varying Smoothness* and its Supplementary Material. The code does
 
 1. **Discretization.** It solves the variable-order fractional SPDE
 
-   $$(\kappa(x)^2-\Delta)^{s(x)}\,u = \mathcal{W}\quad\text{in } \mathcal{D},\qquad u=0 \text{ outside } \mathcal{D},$$
+   $$(\kappa(x)^2-\Delta)^{s(x)} u = \mathcal{W}\quad\text{in } \mathcal{D},\qquad u=0 \text{ outside } \mathcal{D},$$
 
    in its integral (hypersingular) form, with $P_1$ finite elements on unstructured 2D triangulations of a
    computational domain $\mathcal{G}\supset\mathcal{D}$. The smoothness $s$, the inverse range $\kappa$ and the
