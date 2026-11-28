@@ -32,7 +32,8 @@ NAMES="mountains cold_lowland temperate_lowland warm_lowland great_lakes shelf g
 REG=""; u=1; for n in $NAMES; do REG="$REG $n:$u"; u=$((u+1)); done
 RHO=$(python -c "import json; m=json.load(open('$D/obs_helmert_meta_g9.json'))['regions']; print(' '.join('%.4f' % m[k]['rho_start'] for k in '$NAMES'.split()))")
 echo "regions:$REG"; echo "start rho: $RHO"
-SERVER="--tile=512 --eps_A=$EPS --eps_Q=$EPS --eps_potrf=$EPS --engine=own --near=table --local_duffy=1 --near_xi=${NEAR_XI:-4} --near_eta=${NEAR_ETA:-9} --threads=64 --obs_coords=$D/obs_coords.txt --obs_replicates=$D/obs_replicates_helmert.txt"
+ASSEMBLY=${ASSEMBLY:-$( [ -f $WM_RUNS/assembly.txt ] && cat $WM_RUNS/assembly.txt || echo direct )}   # far-field route: route test, see README Section 6
+SERVER="--tile=512 --eps_A=$EPS --eps_Q=$EPS --eps_potrf=$EPS --engine=own --assembly=$ASSEMBLY --near=table --local_duffy=1 --near_xi=${NEAR_XI:-4} --near_eta=${NEAR_ETA:-9} --threads=64 --obs_coords=$D/obs_coords.txt --obs_replicates=$D/obs_replicates_helmert.txt"
 python -u $R/inverse_problem/era5_large/tlr_mle_driver.py fit --prm g9.prm --work $W --np $NP \
    --regions $REG --ref south_atlantic --server_args "$SERVER" \
    --start_s 0.701 0.701 0.701 0.701 0.796 0.796 0.796 0.796 0.796 \

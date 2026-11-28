@@ -29,7 +29,8 @@ W=$WM_RUNS/mle_c8_${1:-r2}
 mkdir -p $W && cd $W
 wm_prm $R/solver/resources/tests/mle_base_era5_C8.prm c8.prm
 REG="cold_land:1 highplains:2 midlat_land:3 subtrop_land:4 lakes_stl:5 shelf:6 subtrop_sea:7 tropical:8"
-SERVER="--tile=512 --eps_A=$EPS --eps_Q=$EPS --eps_potrf=$EPS --engine=own --near=table --local_duffy=1 --near_xi=${NEAR_XI:-4} --near_eta=${NEAR_ETA:-9} --threads=64 --obs_coords=$D/obs_coords.txt --obs_replicates=$D/${REPS:-obs_replicates_helmert.txt}"
+ASSEMBLY=${ASSEMBLY:-$( [ -f $WM_RUNS/assembly.txt ] && cat $WM_RUNS/assembly.txt || echo direct )}   # far-field route: route test, see README Section 6
+SERVER="--tile=512 --eps_A=$EPS --eps_Q=$EPS --eps_potrf=$EPS --engine=own --assembly=$ASSEMBLY --near=table --local_duffy=1 --near_xi=${NEAR_XI:-4} --near_eta=${NEAR_ETA:-9} --threads=64 --obs_coords=$D/obs_coords.txt --obs_replicates=$D/${REPS:-obs_replicates_helmert.txt}"
 python -u $R/inverse_problem/era5_large/tlr_mle_driver.py fit --prm c8.prm --work $W --np $NP \
    --regions $REG --ref subtrop_sea --server_args "$SERVER" \
    --init_from ${INIT:-$WM_RUNS/mle_c8_r1/history.jsonl} \

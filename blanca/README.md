@@ -44,9 +44,11 @@ dependencies of the main [README](../README.md) (Section 2).
 | `sample_alpine.sh c8\|g9 POINT [N]` | samples of a fitted model and the figures | one exclusive 64-core node | `-p amem --qos=mem-normal` |
 | `selfcheck_alpine.sh c8\|g9 RUN FINAL` | samples used as data: the scales must come back | one exclusive 64-core node | `-p amem --qos=mem-normal` |
 | `rerun_old_alpine.sh sampling\|mafit` | region-aware re-runs of Sections 5.2.2, 5.2.3, 5.3.1 and S2 | one exclusive 64-core node | `-p amem --qos=mem-normal` |
+| `rerun_nested_fixed_alpine.sh NESTED_DIR [NSETS]` | Supplement S2 with the noise level fixed at its true value: three starts on the data set of `rerun_old_alpine.sh sampling`, `NSETS` (default 19) further data sets with one start each, log-likelihood at the true parameters, summary over the data sets | 48 CPUs | `-p amem --qos=mem-normal --mem=240G` |
 | `profile_kappa_alpine.sh`, `test_norm_alpine.sh`, `alpine_point_test.sh` | checks of the normalized model and of one evaluation | one exclusive 64-core node | `-p amem --qos=mem-normal` |
 | `run_mle_c8.sh`, `run_mle_g9_u16.sh`, `run_mle_b7.sh`, `run_mle_large.sh`, `final_eval_u16.sh` | earlier fits and evaluations with 32 ranks × 3 threads (first legs of the c8 and g9 searches; other region schemes) | 96 CPUs, 420 GB | a partition with ≥ 96-core nodes |
 | `bench_own.sh`, `bench_large.sh`, `bench_duffy.sh`, `bench_duffy2.sh` | benchmarks of the TLR engine and the near-field quadrature | 64–96 CPUs, 300–480 GB | a partition with ≥ 96-core nodes |
+| `choose_route_alpine.sh [c8\|g9\|ma]` | times `--assembly=direct` and `h2` (one outer step, one inner evaluation, peak memory) and writes the recommended route to `$WM_RUNS/assembly.txt` | one exclusive 64-core node | `-p amem --qos=mem-normal` |
 | `validate_direct.sh`, `validate_ma.sh` | direct vs. H² assembly; TLR server vs. the collocation likelihood | 32 CPUs, 64 GB | `-p acpu --qos=cpu-normal` |
 | `h2r_validate.sh [tests]` | builds `solver/build_h2r`; compares `--assembly=h2` and `h2dense` with `direct` (dense A, log det, log-likelihood) | one exclusive 64-core node | `-p amem --qos=mem-normal` |
 | `h2t_timing.sh [tests] [configs]` | phase timings of `direct` and `h2` for several ranks × threads splits | one exclusive 64-core node | `-p amem --qos=mem-normal` |

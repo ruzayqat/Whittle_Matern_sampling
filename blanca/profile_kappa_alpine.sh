@@ -24,5 +24,6 @@ W=$WM_RUNS/profile_kappa_$SLURM_JOB_ID
 mkdir -p $W && cd $W
 wm_prm $R/solver/resources/tests/mle_base_era5_C8.prm s.prm
 POINT=$1; REGION=$2; shift 2
-SERVER="--tile=512 --eps_A=1e-10 --eps_Q=1e-10 --eps_potrf=1e-10 --engine=own --near=table --local_duffy=1 --near_xi=3 --near_eta=7 --max_order=0.99 --threads=64 --normalize=1 --obs_coords=$D/obs_coords.txt --obs_replicates=$D/obs_replicates_detrend.txt"
+ASSEMBLY=${ASSEMBLY:-$( [ -f $WM_RUNS/assembly.txt ] && cat $WM_RUNS/assembly.txt || echo direct )}   # far-field route: route test, see README Section 6
+SERVER="--tile=512 --eps_A=1e-10 --eps_Q=1e-10 --eps_potrf=1e-10 --engine=own --assembly=$ASSEMBLY --near=table --local_duffy=1 --near_xi=3 --near_eta=7 --max_order=0.99 --threads=64 --normalize=1 --obs_coords=$D/obs_coords.txt --obs_replicates=$D/obs_replicates_detrend.txt"
 python -u $R/inverse_problem/era5_large/profile_kappa.py s.prm $W/run $POINT $REGION "$SERVER" "$@"

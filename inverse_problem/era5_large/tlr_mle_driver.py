@@ -146,12 +146,24 @@ class Server:
             self.proc.send_signal(signal.SIGTERM)
 
 
+class InnerStall(Exception):
+    """Raised inside the inner objective when the search has stalled (early stop)."""
+
+
 class NestedMLE:
     def __init__(self, server, names, ref, logpath, rho0, eta0, inner_maxfun=60, inner_rhobeg=0.12,
-                 inner_rhoend=2e-4, nugget="common"):
+                 inner_rhoend=2e-4, nugget="common", stall_evals=0, stall_tol=5.0, inner_minfun=40,
+                 fix_sigma_o=None):
         self.srv = server
+        # known noise level: sigma_o is held fixed, so the overall scale a = 1/mu_ref cannot be profiled
+        # in closed form and the inner search runs over (log rho_r, r != ref; log a) (common nugget only)
+        self.sig2_fixed = None if fix_sigma_o is None else float(fix_sigma_o) ** 2
+        self.w = None  # fractions n_{o,r} / n_o of the observations per region (set at the first inner search)
         self.inner_rhobeg = inner_rhobeg
         self.inner_rhoend = inner_rhoend
+        # early stop of the inner search: after inner_minfun evaluations, stop when the best value has
+        # improved by less than stall_tol over the last stall_evals evaluations (stall_evals = 0: never)
+        self.stall_evals, self.stall_tol, self.inner_minfun = stall_evals, stall_tol, inner_minfun
         self.names = names
         self.R = len(names)
         self.ref = ref
@@ -187,17 +199,44 @@ class NestedMLE:
 
     def eta_of(self, u):
         """The relative nugget(s): a scalar, or a list with one value per region."""
+        if self.sig2_fixed is not None:
+            # sigma_o^2 = a^2 eta mean(rho^-2) (see TLRLikelihood::inner), with a = exp(u[-1])
+            rho = self.rho_of(u)
+            m = sum(self.w[g] / rho[g] ** 2 for g in range(self.R))
+            return self.sig2_fixed / (math.exp(2.0 * u[-1]) * m)
         e = [math.exp(v) for v in u[len(self.free):]]
         return e[0] if self.nugget == "common" else e
+
+    def init_fixed(self):
+        """Fixed sigma_o: observation fractions per region and the starting value of the scale a."""
+        w = np.zeros(self.R)
+        for g in self.free:
+            rho = [1.0] * self.R
+            rho[g] = 1.0 / math.sqrt(2.0)
+            # unit nugget of the server: eta * mean(rho^-2), which is 1 + n_g / n_o for this rho and eta = 1
+            w[g] = self.srv.inner(rho, 1.0, profile=False, a=1.0)["sigma2_unit"] - 1.0
+        w[self.ref] = 1.0 - w.sum()
+        self.w = w
+        # start of a: the profiled scale at the starting ratios and the starting relative nugget
+        r = self.srv.inner(self.rho_of(self.best_inner), math.exp(self.best_inner[-1]))
+        self.best_inner[-1] = math.log(r["a"])
+        print(f"[driver] sigma_o fixed at {math.sqrt(self.sig2_fixed):g}; observation fractions "
+              + ", ".join(f"{n} {w[g]:.4f}" for g, n in enumerate(self.names))
+              + f"; starting a = {r['a']:.5f}", flush=True)
 
     def inner_opt(self, theta):
         import pybobyqa
         cache = {}
+        best_trace = []  # best log-likelihood after each new evaluation
+        self.inner_stop = "rhoend"  # how the search ended: rhoend (converged), maxfun, or stall (early stop)
 
         def f(u):
             key = tuple(round(float(v), 12) for v in u)
             if key not in cache:
-                r = self.srv.inner(self.rho_of(u), self.eta_of(u))
+                if self.sig2_fixed is not None:
+                    r = self.srv.inner(self.rho_of(u), self.eta_of(u), profile=False, a=math.exp(u[-1]))
+                else:
+                    r = self.srv.inner(self.rho_of(u), self.eta_of(u))
                 self.n_inner += 1
                 ll = r.get("loglik")
                 if not isinstance(ll, float) or not math.isfinite(ll):
@@ -206,20 +245,38 @@ class NestedMLE:
                 cache[key] = r
                 self.log.write(json.dumps(dict(kind="inner", theta=theta, u=list(map(float, u)), **r)) + "\n")
                 self.log.flush()
+                best_trace.append(max(best_trace[-1] if best_trace else -1e30, r["loglik"]))
+                k = len(best_trace)
+                if (self.stall_evals > 0 and k >= max(self.inner_minfun, self.stall_evals + 1)
+                        and best_trace[-1] - best_trace[-1 - self.stall_evals] < self.stall_tol):
+                    raise InnerStall(k)
             return -cache[key]["loglik"]
 
         ne = 1 if self.nugget == "common" else self.R
         lo = np.array([math.log(0.02)] * len(self.free) + [math.log(1e-6)] * ne)
         hi = np.array([math.log(50.0)] * len(self.free) + [math.log(2.0)] * ne)
+        if self.sig2_fixed is not None:
+            if self.w is None:
+                self.init_fixed()
+            lo[-1], hi[-1] = math.log(1e-4), math.log(1e4)  # the last variable is log a
         u0 = np.clip(self.best_inner, lo + 1e-6, hi - 1e-6)
         # first inner search from the user's start: wide trust region; later
         # searches are warm-started at the previous inner optimum
         rb = self.inner_rhobeg if self.n_inner > 0 else 0.25
-        sol = pybobyqa.solve(f, u0, bounds=(lo, hi), rhobeg=rb, rhoend=self.inner_rhoend, maxfun=self.inner_maxfun,
-                             seek_global_minimum=False)
+        try:
+            sol = pybobyqa.solve(f, u0, bounds=(lo, hi), rhobeg=rb, rhoend=self.inner_rhoend,
+                                 maxfun=self.inner_maxfun, seek_global_minimum=False)
+            x, fx = np.array(sol.x, dtype=float), float(-sol.f)
+        except InnerStall:
+            # stalled: the best evaluated point is the inner optimum
+            self.inner_stop = "stall"
+            kbest = min(cache, key=lambda k: -cache[k]["loglik"])
+            x, fx = np.array(kbest, dtype=float), float(cache[kbest]["loglik"])
+        if self.inner_stop != "stall":
+            self.inner_stop = "maxfun" if len(cache) >= self.inner_maxfun else "rhoend"
         best = cache[min(cache, key=lambda k: -cache[k]["loglik"])]
-        self.best_inner = np.array(sol.x, dtype=float)
-        return float(-sol.f), sol.x, best, len(cache)
+        self.best_inner = x
+        return fx, x, best, len(cache)
 
     def outer_f(self, x):
         s = [float(v) for v in x[:self.R]]
@@ -235,7 +292,8 @@ class NestedMLE:
         rec = dict(kind="outer", **theta, loglik=ll, **self.eta_fields(u, best),
                    **{f"rho_{n}": rho[g] for g, n in enumerate(self.names)},
                    **{f"mu_{n}": best.get(f"mu_{g}") for g, n in enumerate(self.names)},
-                   n_inner=nin, sec_outer=t1 - t0, sec_inner=t2 - t1, outer=ro)
+                   a=best.get("a"), n_inner=nin, inner_stop=self.inner_stop, sec_outer=t1 - t0,
+                   sec_inner=t2 - t1, outer=ro)
         self.history.append(rec)
         self.log.write(json.dumps(rec) + "\n")
         self.log.flush()
@@ -244,7 +302,7 @@ class NestedMLE:
         mv = ",".join(f"{best.get(f'mu_{g}', float('nan')):.4f}" for g in range(self.R))
         ev = ",".join(f"{rec[f'eta_{n}']:.5f}" for n in self.names) if self.nugget == "region" else f"{rec['eta']:.5f}"
         print(f"[outer {len(self.history):3d}] s=({sv}) kappa=({kv}) mu=({mv}) eta=({ev}) "
-              f"ll={ll:.4f} [outer {t1 - t0:.0f}s, inner {nin}x {t2 - t1:.0f}s]", flush=True)
+              f"ll={ll:.4f} [outer {t1 - t0:.0f}s, inner {nin}x {t2 - t1:.0f}s, {self.inner_stop}]", flush=True)
         return -ll
 
 
@@ -290,6 +348,8 @@ def best_outer_record(path):
 
 def cmd_fit(args):
     import pybobyqa
+    if args.fix_sigma_o is not None and args.nugget != "common":
+        raise SystemExit("--fix_sigma_o needs --nugget common")
     names, ids = parse_regions(args.regions)
     ref = names.index(args.ref)
     s0, k0, rho0 = default_starts(names)
@@ -315,7 +375,9 @@ def cmd_fit(args):
     try:
         mle = NestedMLE(srv, names, ref, os.path.join(args.work, "history.jsonl"), rho0, eta0,
                         inner_maxfun=args.inner_maxfun, inner_rhobeg=args.inner_rhobeg,
-                        inner_rhoend=args.inner_rhoend, nugget=args.nugget)
+                        inner_rhoend=args.inner_rhoend, nugget=args.nugget, stall_evals=args.inner_stall_evals,
+                        stall_tol=args.inner_stall_tol, inner_minfun=args.inner_minfun,
+                        fix_sigma_o=args.fix_sigma_o)
         if resumed is not None and not args.init_shape_only:
             mle.n_inner = 1  # warm inner start: the stored optimum, not the wide first search
         R = len(names)
@@ -333,12 +395,14 @@ def cmd_fit(args):
             stages.append(dict(stage=1, n_outer=len(mle.history), flag=int(sol.flag), msg=str(sol.msg)))
         if args.polish_maxfun > 0 and mle.history:
             # polish: restart from the best point with small outer steps and a
-            # larger, tighter inner search (outer points now differ little)
+            # larger, tighter inner search (outer points now differ little), without the early stop
+            mle.stall_evals = 0
             best = min(mle.history, key=lambda r: -r["loglik"])
             xb = np.array([best[f"s_{n}"] for n in names] + [math.log(best[f"kappa_{n}"]) for n in names])
             e = record_eta(best, names)
             mle.best_inner = np.array([math.log(best[f"rho_{names[g]}"]) for g in mle.free] +
-                                      [math.log(v) for v in ([e] if np.ndim(e) == 0 else e)])
+                                      ([math.log(best["a"])] if mle.sig2_fixed is not None else
+                                       [math.log(v) for v in ([e] if np.ndim(e) == 0 else e)]))
             mle.inner_maxfun = args.polish_inner_maxfun
             mle.inner_rhoend = args.polish_inner_rhoend
             mle.inner_rhobeg = args.polish_inner_rhobeg
@@ -477,10 +541,155 @@ def cmd_sample(args):
           ", ".join(f"{names[g]} {sd_model[g]:.3f}" for g in range(R)), flush=True)
 
 
+class PeakMemory:
+    """Peak resident memory of a process tree (all MPI ranks), sampled in a thread; GB."""
+
+    def __init__(self, root_pid, interval=0.5):
+        import threading
+        self.root, self.interval, self.peak_kb, self.stop = root_pid, interval, 0, False
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def sample(self):
+        try:
+            out = subprocess.run(["ps", "-axo", "pid=,ppid=,rss="], capture_output=True, text=True).stdout
+        except Exception:
+            return 0
+        children, rss = {}, {}
+        for line in out.split("\n"):
+            f = line.split()
+            if len(f) == 3 and f[0].isdigit():
+                children.setdefault(int(f[1]), []).append(int(f[0]))
+                rss[int(f[0])] = int(f[2])
+        total, stack = 0, [self.root]
+        while stack:
+            pid = stack.pop()
+            total += rss.get(pid, 0)
+            stack.extend(children.get(pid, []))
+        return total
+
+    def run(self):
+        while not self.stop:
+            self.peak_kb = max(self.peak_kb, self.sample())
+            time.sleep(self.interval)
+
+    def close(self):
+        self.stop = True
+        self.thread.join(timeout=5)
+        return self.peak_kb / 1e6
+
+
+def available_memory_gb():
+    """Memory available to this job: the Slurm allocation, else the cgroup limit, else the machine's memory."""
+    mb = os.environ.get("SLURM_MEM_PER_NODE")
+    if mb and mb.isdigit() and int(mb) > 0:
+        return int(mb) / 1e3, "Slurm allocation"
+    for f in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
+        try:
+            v = open(f).read().strip()
+            if v.isdigit() and int(v) < 1 << 60:
+                return int(v) / 1e9, "cgroup limit"
+        except OSError:
+            pass
+    try:
+        for line in open("/proc/meminfo"):
+            if line.startswith("MemTotal"):
+                return int(line.split()[1]) / 1e6, "machine memory"
+    except OSError:
+        pass
+    try:
+        return int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True).stdout) / 1e9, "machine memory"
+    except Exception:
+        return float("nan"), "unknown"
+
+
+def cmd_route(args):
+    """Choose the far-field assembly route (--assembly=direct|h2) for this problem on this machine.
+
+    Each route is run once, one outer step and one inner evaluation, with the number of ranks and threads of
+    the later fit; the wall time of each phase and the peak memory of all ranks are measured.  The route
+    with the smaller estimated time per outer step of the fit (outer + inner_per_outer x inner) among those
+    whose peak memory fits in --mem_gb with a margin is recommended, and its name is written to --write
+    (read by the blanca/ job scripts through the ASSEMBLY variable).
+    """
+    names, ids = parse_regions(args.regions)
+    ref = names.index(args.ref)
+    R = len(names)
+    t = args.theta
+    if not t:
+        s0, k0, _ = default_starts(names)
+        t = list(s0) + list(k0)
+    avail, src = args.mem_gb, "--mem_gb"
+    if avail is None:
+        avail, src = available_memory_gb()
+    base = [a for a in args.server_args.split() if not a.startswith("--assembly=")]
+    rows = {}
+    for route in args.routes:
+        work = os.path.join(args.work, route)
+        print(f"[route] {route}: one outer step and one inner evaluation ({args.np} ranks)", flush=True)
+        t0 = time.time()
+        srv = Server(args.prm, work, args.np, base + [f"--assembly={route}"], ids, ref)
+        mem = PeakMemory(srv.proc.pid)
+        rec = dict(route=route, ok=False)
+        try:
+            t1 = time.time()
+            ro = srv.outer(t[:R], t[R:])
+            t2 = time.time()
+            ri = srv.inner([1.0] * R, args.eta)
+            t3 = time.time()
+            rec.update(ok=True, sec_setup=t1 - t0, sec_outer=t2 - t1, sec_inner=t3 - t2, N=ro.get("N"),
+                       logdetA=ro.get("logdetA"), loglik=ri.get("loglik"),
+                       **{k: ro.get(k) for k in ("sec_assemble", "sec_extract", "sec_potrfA", "sec_alg1",
+                                                  "sec_normalize", "mem_tlrA_gb", "mem_tlrQ_gb")})
+        except Exception as e:  # the server died (for example out of memory) or timed out
+            rec["error"] = str(e)[:200]
+            print(f"[route] {route} failed: {rec['error']}", flush=True)
+        finally:
+            srv.close()
+            rec["peak_gb"] = mem.close()
+        rec["fits"] = rec["ok"] and rec["peak_gb"] <= args.mem_margin * avail
+        rec["sec_per_step"] = rec["sec_outer"] + args.inner_per_outer * rec["sec_inner"] if rec["ok"] else None
+        rows[route] = rec
+        print("[route]", json.dumps(rec, default=float), flush=True)
+    print(f"\n[route] memory available: {avail:.0f} GB ({src}); a route fits if its peak is below "
+          f"{100 * args.mem_margin:.0f}% of it")
+    Np = next((r["N"] for r in rows.values() if r.get("N")), None)
+    if Np:
+        print(f"[route] a dense A of order {int(Np)} needs {8 * Np * Np / 1e9:.1f} GB on rank 0 (route direct)")
+    print(f"{'route':8s} {'setup s':>8s} {'outer s':>8s} {'inner s':>8s} {'step s':>8s} {'peak GB':>8s}  fits  log-likelihood")
+    for r in rows.values():
+        if r["ok"]:
+            print(f"{r['route']:8s} {r['sec_setup']:8.0f} {r['sec_outer']:8.1f} {r['sec_inner']:8.1f} "
+                  f"{r['sec_per_step']:8.0f} {r['peak_gb']:8.1f}  {'yes' if r['fits'] else 'no ':4s} {r['loglik']}")
+        else:
+            print(f"{r['route']:8s} {'failed':>8s} {'':>8s} {'':>8s} {'':>8s} {r['peak_gb']:8.1f}  no    {r.get('error', '')}")
+    ok = [r for r in rows.values() if r["ok"]]
+    if len(ok) > 1:
+        lls = [r["loglik"] for r in ok if isinstance(r["loglik"], float)]
+        if len(lls) > 1:
+            print(f"[route] the log-likelihoods of the routes differ by {max(lls) - min(lls):.3g}")
+    fits = [r for r in ok if r["fits"]]
+    if not fits:
+        print("[route] no route fits in the available memory; reduce the mesh or use a larger node", flush=True)
+        choice = None
+    else:
+        choice = min(fits, key=lambda r: r["sec_per_step"])["route"]
+        print(f"[route] recommended: --assembly={choice} (time per outer step with {args.inner_per_outer} inner "
+              f"evaluations: " + ", ".join(f"{r['route']} {r['sec_per_step']:.0f} s" for r in fits) + ")")
+    out = dict(routes=rows, available_gb=avail, memory_source=src, mem_margin=args.mem_margin,
+               inner_per_outer=args.inner_per_outer, theta=t, np=args.np, recommended=choice)
+    with open(os.path.join(args.work, "route.json"), "w") as f:
+        json.dump(out, f, indent=1, default=float)
+    if choice and args.write:
+        with open(args.write, "w") as f:
+            f.write(choice + "\n")
+        print(f"[route] wrote {args.write}", flush=True)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("fit", "point", "sample"):
+    for name in ("fit", "point", "sample", "route"):
         q = sub.add_parser(name)
         q.add_argument("--prm", required=True)
         q.add_argument("--work", required=True)
@@ -499,6 +708,9 @@ def main():
                    help="one value, or one per region (with --nugget region)")
     f.add_argument("--nugget", choices=["common", "region"], default="common",
                    help="one relative nugget for all regions or one per region")
+    f.add_argument("--fix_sigma_o", type=float, default=None,
+                   help="known noise standard deviation: sigma_o is held fixed and the inner search runs over "
+                        "the scale ratios and the overall scale (--start_eta then only sets the starting scale)")
     f.add_argument("--s_lo", type=float, default=S_LO, help="lower bound of every s_r (> 1/2)")
     f.add_argument("--s_hi", type=float, default=S_HI, help="upper bound of every s_r (< 1; needs --max_order >= s_hi)")
     f.add_argument("--init_from", default=None, help="resume from the best point of an earlier history.jsonl")
@@ -513,6 +725,11 @@ def main():
     f.add_argument("--rhobeg", type=float, default=0.08)
     f.add_argument("--rhoend", type=float, default=1e-3)
     f.add_argument("--maxfun", type=int, default=120)
+    f.add_argument("--inner_stall_evals", type=int, default=0,
+                   help="early stop of the inner search: stop when the best log-likelihood improved by less than "
+                        "--inner_stall_tol over this many evaluations (0 = run to --inner_maxfun / rhoend)")
+    f.add_argument("--inner_stall_tol", type=float, default=5.0)
+    f.add_argument("--inner_minfun", type=int, default=40, help="no early stop before this many evaluations")
     q = sub.choices["point"]
     q.add_argument("--theta", type=float, nargs="*", default=None, help="s_0..s_{R-1} kappa_0..kappa_{R-1}")
     q.add_argument("--from_best", default=None, help="history.jsonl: re-evaluate its best point (theta, rho, eta)")
@@ -527,8 +744,19 @@ def main():
     q.add_argument("--seed", type=int, default=20261124)
     q.add_argument("--validate", action="store_true",
                    help="also evaluate the point with the exact dense Q and dense Cholesky factorizations")
+    q = sub.choices["route"]
+    q.add_argument("--routes", nargs="+", default=["direct", "h2"], help="assembly routes to time")
+    q.add_argument("--theta", type=float, nargs="*", default=None,
+                   help="s_0..s_{R-1} kappa_0..kappa_{R-1} of the test point (default: the generic start)")
+    q.add_argument("--eta", type=float, default=0.05, help="relative nugget of the inner evaluation")
+    q.add_argument("--inner_per_outer", type=int, default=60,
+                   help="inner evaluations per outer step assumed for the time per step of a fit")
+    q.add_argument("--mem_gb", type=float, default=None,
+                   help="memory available to the fit (default: the Slurm allocation, the cgroup limit or the machine)")
+    q.add_argument("--mem_margin", type=float, default=0.85, help="a route fits if its peak is below this fraction")
+    q.add_argument("--write", default=None, help="file that receives the name of the recommended route")
     args = p.parse_args()
-    dict(fit=cmd_fit, point=cmd_point, sample=cmd_sample)[args.cmd](args)
+    dict(fit=cmd_fit, point=cmd_point, sample=cmd_sample, route=cmd_route)[args.cmd](args)
 
 
 if __name__ == "__main__":

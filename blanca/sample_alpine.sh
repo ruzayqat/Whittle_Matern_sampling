@@ -12,28 +12,28 @@
 # points: one outer step at the fitted theta_s (Gauss orders 4/9, local-order
 # Duffy rules), dense Cholesky of A, u = A^{-1} M^{1/2} z, then the figures
 # comparing them with the July anomalies (maps, semivariograms, SD maps).
-# Usage: sbatch sample_alpine.sh c8|g9 <final_point.json | history.jsonl> [n] [replicates file]
+# Usage: sbatch [site flags] blanca/sample_alpine.sh c8|g9 <final_point.json | history.jsonl> [n] [replicates file]
+#   CURC Alpine: -A <account> -p amem --qos=mem-normal (a 48-core node is enough)
+# Env: TLR_BINARY (solver/build_h2r), NORMALIZE (1: the normalized model of the revised fits; 0: the old
+#      model), ASSEMBLY, NEAR_XI (4), NEAR_ETA (9), EPS (1e-10), VALIDATE (1: also the exact dense Q check).
+# The replicates default to the detrended contrasts of the revised model.
 set -eo pipefail
 WM_REPO=${WM_REPO:-${SLURM_SUBMIT_DIR:-$PWD}}   # submit from the repository root, or export WM_REPO
 source $WM_REPO/blanca/env.sh
 source $PYENV/bin/activate
 export TLR_PRELOAD_FIRST=${TLR_PRELOAD_FIRST-$WM_SW/fakeintel/libfakeintel.so}
-export SLURM_CPUS_PER_TASK=2
-export TLR_BINARY=${TLR_BINARY:-$WM_REPO/solver/build_alpine/source/mpi_main_tlr_mle}
-# build (or update) solver/build_alpine on this node; a directory lock keeps
-# concurrent sampling jobs from building at the same time
-LOCK=$WM_REPO/solver/build_alpine.lock
-until mkdir $LOCK 2>/dev/null; do sleep 20; done
-trap 'rmdir $LOCK 2>/dev/null || true' EXIT
-MAKE_NP=64 bash $WM_REPO/blanca/build_solver_alpine.sh
-rmdir $LOCK
-trap - EXIT
+NP=${SLURM_NTASKS:-32}
+export SLURM_CPUS_PER_TASK=${SLURM_CPUS_PER_TASK:-2}
+NCPU=${SLURM_CPUS_ON_NODE:-$(( NP * SLURM_CPUS_PER_TASK ))}
+export TLR_BINARY=${TLR_BINARY:-$WM_REPO/solver/build_h2r/source/mpi_main_tlr_mle}
 R=$WM_REPO
 D=$WM_DATA/era5_B
 SCHEME=$1
 FINAL=$2
 N=${3:-450}
-REPS=${4:-obs_replicates_helmert.txt}
+REPS=${4:-obs_replicates_detrend.txt}
+NORMALIZE=${NORMALIZE:-1}
+EPS=${EPS:-1e-10}
 W=$WM_RUNS/sample_${SCHEME}_$SLURM_JOB_ID
 mkdir -p $W && cd $W
 echo "sampling $SCHEME from $FINAL on $(hostname), $(date)"
@@ -44,9 +44,12 @@ else
   wm_prm $R/solver/resources/tests/mle_base_era5_G9.prm s.prm
   REG="mountains:1 cold_lowland:2 temperate_lowland:3 warm_lowland:4 great_lakes:5 shelf:6 gulf_carib:7 north_atlantic:8 south_atlantic:9"; REF=south_atlantic
 fi
-SERVER="--tile=512 --eps_A=1e-10 --eps_Q=1e-10 --eps_potrf=1e-10 --engine=own --near=table --local_duffy=1 --near_xi=4 --near_eta=9 --threads=64 --obs_coords=$D/obs_coords.txt --obs_replicates=$D/$REPS"
-python -u $R/inverse_problem/era5_large/tlr_mle_driver.py sample --prm s.prm --work $W --np 32 \
-   --regions $REG --ref $REF --server_args "$SERVER" --final $FINAL --n $N --validate
+ASSEMBLY=${ASSEMBLY:-$( [ -f $WM_RUNS/assembly.txt ] && cat $WM_RUNS/assembly.txt || echo direct )}   # far-field route: route test, see README Section 6
+SERVER="--tile=512 --eps_A=$EPS --eps_Q=$EPS --eps_potrf=$EPS --engine=own --assembly=$ASSEMBLY --near=table --local_duffy=1 --near_xi=${NEAR_XI:-4} --near_eta=${NEAR_ETA:-9} --max_order=0.99 --threads=$NCPU --normalize=$NORMALIZE --obs_coords=$D/obs_coords.txt --obs_replicates=$D/$REPS"
+VAL=""; [ "${VALIDATE:-1}" == "1" ] && VAL="--validate"
+echo "$NP ranks x $SLURM_CPUS_PER_TASK threads, $NCPU CPUs, assembly $ASSEMBLY, normalize $NORMALIZE, replicates $REPS, binary $TLR_BINARY"
+python -u $R/inverse_problem/era5_large/tlr_mle_driver.py sample --prm s.prm --work $W --np $NP \
+   --regions $REG --ref $REF --server_args "$SERVER" --final $FINAL --n $N $VAL
 cd $R/inverse_problem/era5_large
 DT=""; [ "$REPS" == "obs_replicates_detrend.txt" ] && DT="--detrend"
 python -u make_era5_samples_figure.py --samples $W/samples.npz --out $W/era5_B_samples_$SCHEME --contrasts $D/$REPS $DT --paper

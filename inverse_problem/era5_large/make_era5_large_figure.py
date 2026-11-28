@@ -51,13 +51,24 @@ def main():
     p.add_argument("--labels", default=os.path.join(DATA, "era5_B/regions/regions_cluster.npz"),
                    help="label grid of the data-driven scheme c8 (regions_cluster.py)")
     p.add_argument("--labels_key", default="reg_4x4")
-    p.add_argument("--paper", action="store_true", help="sizes and fonts for a 7-inch text width")
+    p.add_argument("--paper", action="store_true",
+                   help="paper layout at the printed width: (a), (b) on top, (c) with the legend beside it below")
+    p.add_argument("--paper_width", type=float, default=5.65, help="printed width of the paper figure (inches)")
+    p.add_argument("--inner_margin", type=float, default=0.0,
+                   help="draw the rectangle of the points at least this far from the boundary (observations used)")
     args = p.parse_args()
-    FS = 0.55 if args.paper else 1.0  # font scale
-    LW = 0.6 if args.paper else 1.0   # line-width scale
+    FS = 0.667 if args.paper else 1.0  # font scale (titles 8 pt in the paper figure)
+    LW = 0.6 if args.paper else 1.0    # line-width scale
     if args.paper:
-        plt.rcParams.update({"xtick.labelsize": 5.5, "ytick.labelsize": 5.5, "axes.linewidth": 0.5,
-                             "xtick.major.width": 0.5, "ytick.major.width": 0.5})
+        plt.rcParams.update({"xtick.labelsize": 6.5, "ytick.labelsize": 6.5, "axes.linewidth": 0.5,
+                             "xtick.major.width": 0.5, "ytick.major.width": 0.5, "xtick.major.size": 2.5,
+                             "ytick.major.size": 2.5, "xtick.major.pad": 2, "ytick.major.pad": 2,
+                             "axes.labelpad": 1.5, "pdf.fonttype": 42})
+    # geometry of the paper figure (inches): two columns, each with a left band (tick and axis labels), the
+    # panel, a gap, a colour bar and its labels
+    PW_FIG = args.paper_width
+    P_LEFT, P_GAP, P_CBW, P_CBR = 0.38, 0.05, 0.07, 0.40
+    P_PANEL_W = PW_FIG / 2 - (P_LEFT + P_GAP + P_CBW + P_CBR)
     E.set_proj(*args.proj)
     x0, x1, y0, y1 = args.rect
     lon, lat, lsm = E.load_lsm()
@@ -147,7 +158,13 @@ def main():
             ax.contour(XC, YC, np.ma.masked_where(outside, cold.astype(float)), levels=[0.5], colors="#08306b",
                        linewidths=lw * 1.6, linestyles="-")
 
-    def labels(ax, fs=9 * FS):
+    def inner_box(ax):
+        if args.inner_margin > 0:
+            m = args.inner_margin
+            ax.plot([x0 + m, x1 - m, x1 - m, x0 + m, x0 + m], [y0 + m, y0 + m, y1 - m, y1 - m, y0 + m], color="k",
+                    ls=(0, (4, 2)), lw=0.9 if args.paper else 1.6, zorder=6)
+
+    def labels(ax, fs=7.0 if args.paper else 9.0):
         # one label per region at the point of its largest part farthest from the
         # region boundary, moved to the next-best point if it would collide
         from scipy.ndimage import distance_transform_edt, label as cc_label
@@ -164,7 +181,7 @@ def main():
             # label box (half sizes, data units): data units per point of the
             # panel (about 5.6 in wide, 1.95 in for --paper), bold characters
             # ~0.55 em wide
-            upp = (x1 - x0) / ((1.95 if args.paper else 5.6) * 72.0)
+            upp = (x1 - x0) / ((P_PANEL_W if args.paper else 5.6) * 72.0)
             hw, hh = 0.275 * len(rlabel[k]) * fs * upp + 0.6, 0.65 * fs * upp + 0.1
             for idx in flat[:20000]:
                 a_, b_ = np.unravel_index(idx, dist.shape)
@@ -178,9 +195,26 @@ def main():
                                                  "#3f86c6", "#1a4f8c", "#8c5a2b", "#c4501d", "#4f7fc0") else "black",
                     bbox=dict(boxstyle="round,pad=0.2", fc=rcol[k], ec="k", lw=0.6 * LW, alpha=0.9))
 
-    fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.6) if args.paper else (19, 6.2), constrained_layout=True)
-    for ax, fld, title in zip(axes[:2], (snap, jmean),
-                              ("(a) 15 July 2023, 18 UTC snapshot", "(b) July 2023 monthly average")):
+    caxes = [None, None]
+    if args.paper:
+        P_PANEL_H = P_PANEL_W * (y1 - y0) / (x1 - x0)
+        P_TOP, P_MID, P_BOT = 0.19, 0.37, 0.30  # title band, band between the rows, bottom band (inches)
+        PH_FIG = P_TOP + 2 * P_PANEL_H + P_MID + P_BOT
+        fig = plt.figure(figsize=(PW_FIG, PH_FIG))
+
+        def place(col, row, x_in, w_in):  # row 0 = top
+            return fig.add_axes([(col * PW_FIG / 2 + x_in) / PW_FIG,
+                                 (P_BOT + (1 - row) * (P_PANEL_H + P_MID)) / PH_FIG, w_in / PW_FIG,
+                                 P_PANEL_H / PH_FIG])
+
+        P_SHIFT = 0.55  # panel (c) and its legend are centred as a group in the lower row
+        axes = [place(0, 0, P_LEFT, P_PANEL_W), place(1, 0, P_LEFT, P_PANEL_W),
+                place(0, 1, P_SHIFT + P_LEFT, P_PANEL_W)]
+        caxes = [place(c, 0, P_LEFT + P_PANEL_W + P_GAP, P_CBW) for c in (0, 1)]
+    else:
+        fig, axes = plt.subplots(1, 3, figsize=(19, 6.2), constrained_layout=True)
+    for ax, cax, fld, title in zip(axes[:2], caxes, (snap, jmean),
+                                   ("(a) 15 July 2023, 18 UTC snapshot", "(b) July 2023 monthly average")):
         data = np.ma.masked_where(outside, fld)
         lo, hi = np.percentile(fld[~outside], [0.5, 99.5])
         pcm = ax.pcolormesh(XE, YE, data, cmap=cm.RdYlBu_r, vmin=lo, vmax=hi, shading="flat", rasterized=True)
@@ -195,7 +229,8 @@ def main():
             for q in s_:
                 yq = gy[q] + (x0 - gx[q]) * (gy[q + 1] - gy[q]) / (gx[q + 1] - gx[q])
                 if y0 + 1.0 < yq < y1 - 1.0:
-                    ax.text(x0 + 0.3, yq + 0.2, f"{la}°N", fontsize=7 * FS, color="0.2", va="bottom")
+                    ax.text(x0 + 0.3, yq + 0.2, f"{la}°N", fontsize=5.5 if args.paper else 7, color="0.2",
+                            va="bottom")
         for lo_ in range(-120, -29, 10):
             gl = np.linspace(10, 70, 300)
             gx, gy = E.proj.fwd(np.full_like(gl, lo_), gl)
@@ -205,20 +240,29 @@ def main():
             for q in s_:
                 xq = gx[q] + (y0 - gy[q]) * (gx[q + 1] - gx[q]) / (gy[q + 1] - gy[q])
                 if x0 + 1.5 < xq < x1 - 1.5:
-                    ax.text(xq, y0 + 0.3, f"{-lo_}°W", fontsize=7 * FS, color="0.2", ha="center")
+                    ax.text(xq, y0 + 0.3, f"{-lo_}°W", fontsize=5.5 if args.paper else 7, color="0.2",
+                            ha="center")
+        inner_box(ax)
         ax.set_xlim(x0, x1)
         ax.set_ylim(y0, y1)
         ax.set_aspect("equal")
         ax.set_title(title, fontsize=12 * FS)
-        ax.set_xlabel(r"$x$ (degrees)", fontsize=10 * FS)
+        if not args.paper:
+            ax.set_xlabel(r"$x$ (degrees)", fontsize=10 * FS)
         ax.set_ylabel(r"$y$ (degrees)", fontsize=10 * FS)
-        cb = fig.colorbar(pcm, ax=ax, fraction=0.035, pad=0.02)
+        if cax is not None:
+            cb = fig.colorbar(pcm, cax=cax)
+            cb.ax.tick_params(labelsize=6.5, width=0.5, length=2.5, pad=2)
+            cb.outline.set_linewidth(0.5)
+        else:
+            cb = fig.colorbar(pcm, ax=ax, fraction=0.035, pad=0.02)
         cb.set_label(r"skin temperature ($^\circ$C)", fontsize=10 * FS)
     # (c) regions
     ax = axes[2]
     ax.pcolormesh(XE, YE, np.ma.masked_where(outside, region), cmap=ListedColormap(rcol), vmin=-0.5, vmax=nreg - 0.5,
                   shading="flat", rasterized=True)
     outlines(ax, lw=0.6 * LW)
+    inner_box(ax)
     labels(ax)
     counts = [int(((region == k) & ~outside).sum()) for k in range(nreg)]
     if args.scheme == "b7":
@@ -236,13 +280,27 @@ def main():
                  "northern open Atlantic (SST <20\u00b0C)", "southern open Atlantic (SST \u226520\u00b0C)"]
     elif counts[3] == 0:
         rname[1] = "water"
-    ax.legend(handles=[Patch(color=rcol[k], label=(f"{k + 1}: " if args.paper else "") + f"{rname[k]}: {counts[k]}") for k in range(nreg) if counts[k] > 0],
-              loc="upper center", bbox_to_anchor=(0.5, -0.46 if args.paper else -0.13), ncol=2,
-              fontsize=8 * FS, framealpha=0.95, title="region: number of ERA5 grid points (observations)", title_fontsize=8 * FS)
+    if args.paper:
+        # names as in the table of estimates; the legend stands beside panel (c), without the counts
+        if args.scheme == "c8":
+            rname = ["Cold continental land", "Western high plains", "Mid-latitude land", "Subtropical land",
+                     "Great Lakes & St. Lawrence", "Shelf and coastal water", "Subtropical Atlantic & Gulf",
+                     "Tropical sea"]
+        fig.legend(handles=[Patch(facecolor=rcol[k], edgecolor="k", linewidth=0.4, label=f"{k + 1}  {rname[k]}")
+                            for k in range(nreg) if counts[k] > 0],
+                   loc="center left", bbox_to_anchor=((P_SHIFT + P_LEFT + P_PANEL_W + 0.22) / PW_FIG,
+                                                      (P_BOT + P_PANEL_H / 2) / PH_FIG),
+                   ncol=1, fontsize=8, frameon=False, handlelength=1.5, handleheight=0.9, labelspacing=0.42,
+                   borderaxespad=0.0, title="Regions", title_fontsize=8, alignment="left")
+    else:
+        ax.legend(handles=[Patch(color=rcol[k], label=f"{rname[k]}: {counts[k]}") for k in range(nreg) if counts[k] > 0],
+                  loc="upper center", bbox_to_anchor=(0.5, -0.13), ncol=2, fontsize=8, framealpha=0.95,
+                  title="region: number of ERA5 grid points (observations)", title_fontsize=8)
     ax.set_xlim(x0, x1)
     ax.set_ylim(y0, y1)
     ax.set_aspect("equal")
-    ax.set_title("(c) regions with their own $(s, \\kappa, \\mu)$", fontsize=12 * FS)
+    ax.set_title("(c) regions" if args.paper else "(c) regions with their own $(s, \\kappa, \\mu, \\sigma_o)$",
+                 fontsize=12 * FS)
     ax.set_xlabel(r"$x$ (degrees)", fontsize=10 * FS)
     ax.set_ylabel(r"$y$ (degrees)", fontsize=10 * FS)
     hs = ([Line2D([], [], color="k", lw=1, label="region boundaries")] if args.scheme in ("b7", "c8", "geo9") else
@@ -250,9 +308,9 @@ def main():
            Line2D([], [], color="#3d2208", lw=1.6, label="lowland/highland")])
     if (cold & ~outside).any():
         hs.append(Line2D([], [], color="#08306b", lw=1.6, label="warm/cold water"))
-    axes[0].legend(handles=hs,
-                   loc="lower right", fontsize=7.5 * FS, framealpha=0.85)
-    fig.savefig(args.out, dpi=220, bbox_inches="tight")
+    if not args.paper:
+        axes[0].legend(handles=hs, loc="lower right", fontsize=7.5, framealpha=0.85)
+    fig.savefig(args.out, dpi=300 if args.paper else 220, bbox_inches="tight", pad_inches=0.02)
     land = (L >= 0.5) & ~outside
     sea = (L < 0.5) & ~outside
     print(f"wrote {args.out}")

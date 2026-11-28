@@ -32,7 +32,8 @@ else
   wm_prm $R/solver/resources/tests/mle_base_era5_G9.prm s.prm
   REG="mountains:1 cold_lowland:2 temperate_lowland:3 warm_lowland:4 great_lakes:5 shelf:6 gulf_carib:7 north_atlantic:8 south_atlantic:9"; REF=south_atlantic
 fi
-SERVER="--tile=512 --eps_A=1e-10 --eps_Q=1e-10 --eps_potrf=1e-10 --engine=own --near=table --local_duffy=1 --near_xi=4 --near_eta=9 --threads=64 --obs_coords=$D/obs_coords.txt --obs_replicates=$D/$REPS"
+ASSEMBLY=${ASSEMBLY:-$( [ -f $WM_RUNS/assembly.txt ] && cat $WM_RUNS/assembly.txt || echo direct )}   # far-field route: route test, see README Section 6
+SERVER="--tile=512 --eps_A=1e-10 --eps_Q=1e-10 --eps_potrf=1e-10 --engine=own --assembly=$ASSEMBLY --near=table --local_duffy=1 --near_xi=4 --near_eta=9 --threads=64 --obs_coords=$D/obs_coords.txt --obs_replicates=$D/$REPS"
 python -u $R/inverse_problem/era5_large/tlr_mle_driver.py point --prm s.prm --work $W --np 32 \
    --regions $REG --ref $REF --server_args "$SERVER" --from_best $HIST \
    --inner_maxfun 150 --inner_rhobeg 0.05 --inner_rhoend 1e-4

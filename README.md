@@ -282,10 +282,14 @@ python tlr_mle_driver.py fit   --prm P.prm --work W --np 32 --regions land:1,3 w
 python tlr_mle_driver.py point --prm P.prm --work W --from_best W0/history.jsonl --inner_maxfun 150 ...
 # sample: samples of the fitted model at the observation points (dense Cholesky of A); writes samples.npz
 python tlr_mle_driver.py sample --prm P.prm --work W --final final_point.json --n 450 [--seed S] [--validate]
+# route: time the far-field assembly routes on this machine and recommend one (Section 6); writes route.json
+python tlr_mle_driver.py route  --prm P.prm --work W --np 64 --regions ... --server_args "..." [--write FILE]
 ```
 
 `--regions name:ids …` groups the mesh `user_index` values into regions, and `--ref` names the reference
-region of the scale ratios. Server options used for the paper (`--server_args`):
+region of the scale ratios. `fit --fix_sigma_o SIGMA` holds a known noise standard deviation fixed; the overall
+scale is then no longer profiled in closed form, and the inner search runs over the scale ratios and the
+overall scale (used for Supplement S2). Server options used for the paper (`--server_args`):
 
 | Option | Paper value | Meaning |
 |---|---|---|
@@ -378,11 +382,35 @@ replicates (job `blanca/rerun_old_alpine.sh sampling`).
 
 | Route | What it does | Use |
 |---|---|---|
-| `direct` (default) | region-aware far-field coupling and density by quadrature over all pairs of cells; dense $\underline A$ on rank 0 ($O(N^2)$ memory and time) | every result in the paper |
-| `h2` | builds TLR($\underline A$) tile by tile and never forms $\underline A$ (below) | larger meshes; about 4× faster outer step on the c8 mesh |
+| `direct` (default) | region-aware far-field coupling and density by quadrature over all pairs of cells; dense $\underline A$ on rank 0 ($O(N^2)$ memory and time) | the first fit legs and the sampling experiments of the paper |
+| `h2` | builds TLR($\underline A$) tile by tile and never forms $\underline A$ (below) | the final fit legs and evaluations of the paper; larger meshes; about 3× faster outer step on the c8 mesh |
 | `h2dense` | applies the distributed region-aware $\mathcal H^2$ coupling to the identity: dense $\underline A$ | validation only |
 
-**Why the paper uses `direct`.** The original $\mathcal H^2$ far field took $s$ and $\kappa$ from the global
+**Choosing the route.** Both routes give the same log-likelihood (to $10^{-3}$ with tolerances $10^{-12}$) and
+the same inner evaluation; they differ in the outer step and in memory. `direct` keeps a dense $\underline A$
+on rank 0 ($8N^2$ bytes: 23 GB at $N=5.4\cdot10^4$, 370 GB at $2.4\cdot10^5$) and its Algorithm 1 uses dense
+products; `h2` keeps a distributed $\mathcal H^2$ matrix for the density (about 130 GB on the c8 mesh with the
+`.prm` settings, spread over the ranks) and TLR($\underline A$). Which one is faster depends on the mesh, the
+number of ranks and the node, so the driver has a test:
+
+```bash
+sbatch [site flags] blanca/choose_route_alpine.sh c8        # one node; or, by hand:
+python inverse_problem/era5_large/tlr_mle_driver.py route --prm s.prm --work W --np 64 \
+       --regions ... --ref ... --server_args "<server options without --assembly>" [--routes direct h2] \
+       [--inner_per_outer 60] [--mem_gb 1000] [--write $WM_RUNS/assembly.txt]
+```
+
+It runs one outer step and one inner evaluation with each route, measures the wall time of each phase and
+the peak resident memory of all ranks, and recommends the route with the smaller time per outer step of a
+fit (outer + `--inner_per_outer` × inner) among those whose peak stays below 85% of the available memory
+(the Slurm allocation, the cgroup limit or the machine; `--mem_gb` overrides). The recommendation goes to
+`route.json` in the work directory and, with `--write`, to a file. The job scripts
+(`run_mle_*_alpine.sh`, `final_eval*_alpine.sh`, `sample_alpine.sh`, `profile_kappa_alpine.sh`) take the
+route from the variable `ASSEMBLY`, else from `$WM_RUNS/assembly.txt`, else use their default. On a
+64-core AMD EPYC node with 1 TB (c8 mesh, 64 ranks): `direct` 190 s per outer step, `h2` 55 s, inner
+evaluation 9 s in both, so the time per outer step of a fit with 60 inner evaluations is 730 s against 595 s.
+
+**Why the first fit legs used `direct`.** The original $\mathcal H^2$ far field took $s$ and $\kappa$ from the global
 "Fractional Power Function" of the `.prm` file, even where the regions have their own values, and its Duffy
 rules were built for the global maximal order. For region-wise parameters this is inaccurate. All region-wise
 results of the revised paper (Sections 5.2.2–5.3 and Supplement S2) therefore use `direct`; Sections 5.2.2,
@@ -603,6 +631,17 @@ replicates at the true parameters (dense Cholesky, seed 20261020), and runs thre
 (`nested/fit{0,1,2}`). All reach log-likelihood 51625.99. The log-likelihood at the true parameters
 (51618.96, inner search at fixed $\theta$) came from a separate one-point job (`nested/truth`, job 36276731).
 Fig. S1: `python inverse_problem/mle/make_nested_domain_figure.py --coords runs/rerun_old_<id>/nested/obs_coords.txt --out nested_domain.pdf`.
+
+Table S1 uses fits in which the noise level is known (`fit --fix_sigma_o 0.1`, six estimated parameters):
+
+```bash
+sbatch [site flags] blanca/rerun_nested_fixed_alpine.sh $WM_RUNS/rerun_old_<id>/nested 19   # 48 CPUs, about 25 min
+```
+
+The job fits the data set above from the same three starts, draws 19 further data sets of 480 replicates
+(seeds 20261101–20261119) and fits each from one start, and evaluates the log-likelihood at the true parameters
+for every data set. `$WM_RUNS/nested_fixed_<id>/summary.json` holds the estimates, the likelihood-ratio
+statistics and the mean, standard deviation and root-mean-square error over the data sets.
 
 ## 8. Known gaps
 

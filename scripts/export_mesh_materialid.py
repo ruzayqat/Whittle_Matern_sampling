@@ -98,8 +98,11 @@ def read_legacy_vtk_mesh(filepath: str):
     return pts, triangles, mat_values
 
 
-def main(mesh=None, outputs=None):
-    """mesh: VTK mesh to draw (default VTK_MESH); outputs: list of output paths (default OUTPUT_PATHS)."""
+def main(mesh=None, outputs=None, paper=False, edges=True):
+    """mesh: VTK mesh to draw (default VTK_MESH); outputs: list of output paths (default OUTPUT_PATHS).
+
+    paper=True draws the figure at its printed size (3.7 in wide, 7 pt fonts, legend beside the map, no title);
+    edges=True then also draws the element edges as thin lines."""
     VTK_MESH_ = Path(mesh) if mesh else VTK_MESH
     if not VTK_MESH_.exists():
         raise FileNotFoundError(f"VTK mesh not found: {VTK_MESH_}")
@@ -117,24 +120,38 @@ def main(mesh=None, outputs=None):
         verts.append([(pts[i, 0], pts[i, 1]) for i in tri_indices])
         face_colors.append(MATERIAL_COLOURS.get(int(mat_id), "#cccccc"))
 
-    fig, ax = plt.subplots(figsize=(8, 6.5))
-    pc = PolyCollection(verts, facecolors=face_colors, edgecolors="none", linewidths=0)
-    ax.add_collection(pc)
-    ax.autoscale_view()
-    ax.set_aspect("equal")
-    ax.set_title("MA domain — material regions", fontsize=13)
-    ax.tick_params(labelsize=9)
-
-    # Custom legend with descriptive region names and s(x) values
     legend_patches = [
         Patch(facecolor=colour, label=label) for colour, label in LEGEND_ENTRIES
     ]
-    ax.legend(handles=legend_patches, loc="upper left", bbox_to_anchor=(1, 1), fontsize=11)
+    if paper:
+        plt.rcParams.update({"font.size": 7, "xtick.labelsize": 7, "ytick.labelsize": 7, "axes.labelsize": 7.5,
+                             "axes.linewidth": 0.5, "xtick.major.width": 0.5, "ytick.major.width": 0.5,
+                             "xtick.major.size": 2.5, "ytick.major.size": 2.5, "axes.labelpad": 1.5,
+                             "pdf.fonttype": 42})
+        fig, ax = plt.subplots(figsize=(3.7, 2.0), constrained_layout=True)
+        pc = PolyCollection(verts, facecolors=face_colors, edgecolors=(0, 0, 0, 0.45) if edges else "none",
+                            linewidths=0.08 if edges else 0, rasterized=True)
+        ax.add_collection(pc)
+        ax.autoscale_view()
+        ax.set_aspect("equal")
+        ax.set_xlabel("Longitude (°)")
+        ax.set_ylabel("Latitude (°)")
+        ax.legend(handles=legend_patches, loc="center left", bbox_to_anchor=(1.03, 0.5), fontsize=7, frameon=False,
+                  handlelength=1.4, handleheight=0.9, labelspacing=0.6, borderaxespad=0.0)
+    else:
+        fig, ax = plt.subplots(figsize=(8, 6.5))
+        pc = PolyCollection(verts, facecolors=face_colors, edgecolors="none", linewidths=0)
+        ax.add_collection(pc)
+        ax.autoscale_view()
+        ax.set_aspect("equal")
+        ax.set_title("MA domain: material regions", fontsize=13)
+        ax.tick_params(labelsize=9)
+        ax.legend(handles=legend_patches, loc="upper left", bbox_to_anchor=(1, 1), fontsize=11)
 
     for out_path in (outputs or OUTPUT_PATHS):
         out_path = Path(out_path)
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(out_path, bbox_inches="tight", dpi=150)
+        fig.savefig(out_path, bbox_inches="tight", dpi=600 if paper else 150, pad_inches=0.02 if paper else 0.1)
         print(f"Saved: {out_path}")
 
     plt.close(fig)
