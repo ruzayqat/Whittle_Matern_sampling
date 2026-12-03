@@ -21,7 +21,7 @@
 #   CURC Alpine: -A <account> -p amem --qos=mem-normal --constraint=64c
 # INIT gives (s, kappa); with SHAPE_ONLY=1 the scale ratios and the relative nuggets start from START_RHO and
 # START_ETA (eight values each), otherwise from INIT as well (continuation of a leg).
-# Env: OBS_DIR, ASSEMBLY, EPS (1e-10), MAXFUN (400), RHOBEG (0.06), RHOEND (1e-3), INNER_MAXFUN (150),
+# Env: OBS_DIR, MESH_FILE, ASSEMBLY, EPS (1e-10), MAXFUN (400), RHOBEG (0.06), RHOEND (1e-3), INNER_MAXFUN (150),
 #      INNER_RHOBEG (0.12), INNER_STALL_EVALS (15), INNER_STALL_TOL (10), INNER_MINFUN (46), NEAR_XI (3),
 #      NEAR_ETA (7), TLR_BINARY (solver/build_h2r).
 set -eo pipefail
@@ -41,6 +41,8 @@ EPS=${EPS:-1e-10}   # TLR tolerances (A, Q, factorizations)
 W=$WM_RUNS/mle_c8_buf_${1:-a}
 mkdir -p $W && cd $W
 wm_prm $R/solver/resources/tests/mle_base_era5_C8.prm c8.prm
+# another mesh of the same domain and regions (e.g. the finer one from mesh_c8_alpine.sh)
+[ -n "$MESH_FILE" ] && sed -i "s#set Domain mesh file .*#set Domain mesh file             = $MESH_FILE#" c8.prm
 REG="cold_land:1 highplains:2 midlat_land:3 subtrop_land:4 lakes_stl:5 shelf:6 subtrop_sea:7 tropical:8"
 START=""
 [ "${SHAPE_ONLY:-0}" == "1" ] && START="--init_shape_only --start_rho $START_RHO --start_eta $START_ETA"

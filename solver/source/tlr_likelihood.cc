@@ -982,8 +982,17 @@ TLRLikelihood<dim>::factor_tlr_A()
       info.sec_tlrA = seconds_since(t0);
       const bool use_guess = (a_ranks.size() == (size_t)nb * nb);
       const auto guessA    = [&](const int i, const int j) { return use_guess ? a_ranks[(size_t)i + (size_t)nb * j] : -1; };
-      const auto F         = TLRChol::factorize(nb, b, fillA, settings.eps_potrf, guessA);
-      a_ranks              = F.R;
+      auto F = TLRChol::factorize(nb, b, fillA, settings.eps_potrf, guessA);
+      // A~ can be ill conditioned (fine meshes, small kappa, s near 1), and the
+      // compression of the Schur complements at eps_potrf can then make a
+      // diagonal block indefinite: refactor with a tighter tolerance.
+      for (double eps = 1e-2 * settings.eps_potrf; !F.ok && eps >= 1e-14; eps *= 1e-2)
+        {
+          std::cout << "[tlr] TLR Cholesky of A failed (block " << F.failed_block << "), retrying with eps " << eps
+                    << std::endl;
+          F = TLRChol::factorize(nb, b, fillA, eps);
+        }
+      a_ranks = F.R;
       AssertThrow(F.ok, ExcMessage("TLR Cholesky of A failed (block " + std::to_string(F.failed_block) + ")"));
       logdetA          = F.logdet + sum_log_diag;
       info.logdetA     = logdetA;

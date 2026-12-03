@@ -494,38 +494,34 @@ Cholesky and the TLR products of Algorithm 1 grow fastest.
 
 ## 7. Reproducing the paper
 
-Figure and table numbers refer to `paper_BJ_style_final_revised.tex` and
-`paper_BJ_style_final_supplement_revised.tex` (November 2026). Paths of saved results are relative to
-`$WM_ROOT`, the folder above the repository (see `blanca/env.sh`); `runs/<name>_<jobid>` names the Slurm job
-that wrote them. The commands below omit account, partition and QoS ([Section 3.2](#32-slurm-cluster)). Figure scripts take these paths as arguments. The notebooks in [`reproduce/`](reproduce/) redraw every
-item whose inputs exist, from CURC or from a local copy made by `reproduce/fetch_results.sh`. In a check on
-2026-11-24, the regenerated PNGs of Figs. 4–9, S3 and S4 were byte-identical to the paper's, and every entry of
-Tables 1, 2 and S1 agreed.
+Figure and table numbers refer to the submitted version, `paper_BJ_style_final.tex` and
+`paper_BJ_style_final_supplement.tex` (December 2026). Paths of saved results are relative to `$WM_ROOT`, the
+folder above the repository (see `blanca/env.sh`); `runs/<name>_<jobid>` names the Slurm job that wrote them.
+The commands below omit account, partition and QoS ([Section 3.2](#32-slurm-cluster)). Figure scripts take these
+paths as arguments. The notebooks in [`reproduce/`](reproduce/) still follow the earlier numbering of the paper
+(November 2026); see [Section 8](#8-known-gaps).
 
 ### 7.1 Overview
 
-| Item | Content | Figure / table script | Saved inputs | Job that produced the inputs | Notebook |
-|---|---|---|---|---|---|
-| Fig. 1 | H² and TLR block structure (schematic) | none in the repository | — | — | `01` |
-| Fig. 2 | meshes, $\hat r_u$, $\hat r_C$ | none in the repository | not archived | `mpi-tests`, [Section 7.2](#72-section-51-convergence-figure-2) (paper workstation) | `01` |
-| Fig. 3 | square: mean and first sample | `scripts/export_mean_sample.py` | not archived (VTU output) | `notebooks/experiment_b_square_sampling.ipynb` (4 ranks) | `02` |
-| Fig. 4 | concentric disks: mean and first sample | `inverse_problem/rerun_old/make_rerun_figures.py concentric` | `runs/rerun_old_36275497/concentric/` | `blanca/rerun_old_alpine.sh sampling` (36275497) | `02` |
-| Fig. 5 | land–water domain: mean and first sample | `make_rerun_figures.py ma` | `runs/rerun_old_36275497/ma/`, `ma_domain_fine.vtk` | same job | `02` |
-| Table 1 | coastal ERA5 estimates | `reproduce/wmrepro.py` (from JSON) | `runs/rerun_old_36275675/mafit/fit{0,1,2}/mle_result.json` | `blanca/rerun_old_alpine.sh mafit` (36275675) | `03` |
-| Fig. 6 | continental ERA5: snapshot, July 2023 mean, 8 regions | `inverse_problem/era5_large/make_era5_large_figure.py --scheme c8 --paper` | `data/era5_raw/` (July 2023 hourly, mask, orography), `data/era5_large/smoothness_map.npz`, `data/era5_B/regions/regions_cluster.npz` | `blanca/figure_c8_paper.sh` (36273203) | `04` |
-| Table 2 | eight-region estimates | `reproduce/wmrepro.py` (from JSON) | `runs/final_c8_36271015/final_point.json` | fit legs `mle_c8_r1`–`r3`, then `blanca/final_eval_alpine.sh c8 runs/mle_c8_r3/history.jsonl` (36271015) | `04` |
-| Figs. 7–9 | samples vs. July anomalies: maps, semivariograms, SD | `inverse_problem/era5_large/make_era5_samples_figure.py --final ... --paper` | `runs/sample_c8_36271206/samples.npz`, `final_point.json`, `data/era5_B/obs_*` | `blanca/sample_alpine.sh c8 runs/mle_c8_r3/history.jsonl` (36271206); `blanca/figure_samples.sh` (36272786) | `04` |
-| Fig. S1 | nested-disk domain, 249 observation points | `inverse_problem/mle/make_nested_domain_figure.py` | `runs/rerun_old_36275497/nested/obs_coords.txt` (or `rerun_setup.py nested`) | — | `05` |
-| Table S1 | synthetic estimates | `reproduce/wmrepro.py` (from JSON) | `runs/rerun_old_36275497/nested/fit{0,1,2}/mle_result.json` | `blanca/rerun_old_alpine.sh sampling` (36275497) | `05` |
-| Fig. S2 | square: profiles | `scripts/export_line_profiles.py` (`export_experiment_b`) | not archived (VTU output) | as Fig. 3 | `02` |
-| Fig. S3 | concentric disks: profiles | `make_rerun_figures.py concentric` | as Fig. 4 | as Fig. 4 | `02` |
-| Fig. S4 | land–water domain: profiles | `make_rerun_figures.py ma` | as Fig. 5 | as Fig. 5 | `02` |
-| Fig. S5 | land–water mesh and regions | `scripts/export_mesh_materialid.py` (`main(mesh=.../ma_domain_fine.vtk)`) | `solver/resources/gmsh/ma_domain_fine.vtk` (repository) | — | `02` |
-| Fig. S6 | coastal ERA5 data | `inverse_problem/mle/make_era5_data_figure.py` | `inverse_problem/mle/*.nc` (repository) | — | `03` |
+| Item | Content | Figure / table script | Saved inputs | Job that produced the inputs |
+|---|---|---|---|---|
+| Fig. 1 | H² and TLR block structure (schematic) | none in the repository | — | — |
+| Fig. 2 | meshes, $\hat r_u$, $\hat r_C$ | none in the repository | not archived | `mpi-tests`, [Section 7.2](#72-section-51-convergence-figure-2) (paper workstation) |
+| Fig. 3 | square: mean and first sample | `scripts/export_mean_sample.py` | not archived (VTU output) | `notebooks/experiment_b_square_sampling.ipynb` (4 ranks) |
+| Fig. 4 | concentric disks: mean and first sample | `inverse_problem/rerun_old/make_rerun_figures.py concentric` | `runs/rerun_old_36275497/concentric/` | `blanca/rerun_old_alpine.sh sampling` (36275497) |
+| Fig. 5 | land–water mesh and regions | `scripts/export_mesh_materialid.py` | `solver/resources/gmsh/ma_domain_fine.vtk` (repository) | — |
+| Figs. 6, 7 | land–water domain: mean and first sample, profiles | `make_rerun_figures.py ma` | `runs/rerun_old_36275497/ma/`, `ma_domain_fine.vtk` | as Fig. 4 |
+| Fig. 8 | continental ERA5: snapshot, July 2023 mean, eight regions | `inverse_problem/era5_large/make_era5_large_figure.py --scheme c8 --paper` (`blanca/figure_c8_paper.sh`) | `data/era5_raw/`, `data/era5_B/regions/` | `blanca/figure_c8_paper.sh` (36436550) |
+| Table 1 | eight-region estimates | from JSON | `runs/final_c8_buf_endC_36499411/final_point.json` | fit `runs/mle_c8_buf_C` (Blanca 29965985), then `blanca/final_eval_c8_buffer_alpine.sh` (36499411) |
+| Fig. 9 | closest of 20,000 model samples to five July anomaly fields | `inverse_problem/era5_large/make_era5_samples_figure.py` (`blanca/figure_samples_alpine.sh`) | `runs/final_c8_buf_endC_36499411/sample/samples.npz` | same job 36499411; maps redrawn by 36575635 |
+| Fig. S1 | nested-disk domain, 249 observation points | `inverse_problem/mle/make_nested_domain_figure.py` | `runs/rerun_old_36275497/nested/obs_coords.txt` | — |
+| Table S1 | synthetic estimates on 20 data sets (noise level known) | from JSON | `runs/nested_fixed_36452103/summary.json` | `blanca/rerun_nested_fixed_alpine.sh` (36452103) |
+| Fig. S2 | square: profiles | `scripts/export_line_profiles.py` (`export_experiment_b`) | not archived (VTU output) | as Fig. 3 |
+| Fig. S3 | concentric disks: profiles | `make_rerun_figures.py concentric` | as Fig. 4 | as Fig. 4 |
+| Fig. S4 | pointwise SD of the model samples against the data | `make_era5_samples_figure.py` (`blanca/figure_samples_alpine.sh`) | as Fig. 9 | as Fig. 9; redrawn by 36516983 |
 
 The paper's PDF of each figure is the script's output, renamed: e.g. `experiment_c_mean_sample.pdf` →
-`experiment_c_mean_sample_regionaware.pdf`, `paper_era5_B_samples_c8_maps.pdf` → `era5_B_samples_c8_maps.pdf`,
-`era5_B_skt_regions8_paper.pdf` → `era5_B_skt_regions8.pdf`.
+`experiment_c_mean_sample_regionaware.pdf`, `era5_B_skt_regions8_paper.pdf` → `era5_B_skt_regions8.pdf`.
 
 ### 7.2 Section 5.1: convergence (Figure 2)
 
@@ -566,14 +562,14 @@ The errors are printed as `CovSelfConvFree pair (l-1,l): ... err_global=<e_l>` i
 6, ≈3 h on 32 ranks). The one-dimensional rates of Section 5.1.2 come from MATLAB code that is not part
 of this repository.
 
-### 7.3 Section 5.2: sampling (Figures 3–5, S2–S5)
+### 7.3 Section 5.2: sampling (Figures 3–7, S2, S3)
 
 - **Square (Fig. 3, S2)**: `notebooks/experiment_b_square_sampling.ipynb` writes `mpi_spde_square_test.prm`
   ($s$ = 0.55/0.9, $\kappa$ = 0.7), runs `LEVEL=1 N_SAMPLES=300 mpirun -np 4 mpi-tests --gtest_filter=MPISquareTest.GenerateSamples`
   (unpreconditioned CG, 4,096 cells, 2,113 DoF) and plots the VTU output
   (`<run>/tests/output_results/square_{mean,sample}_l1_*.vtu`). Redraw with
   `scripts/export_mean_sample.py` and `export_line_profiles.export_experiment_b(run_dir=<run>, out_path=...)`.
-- **Concentric disks and land–water domain (Figs. 4, 5, S3, S4)**, region-aware, 300 samples each by dense
+- **Concentric disks and land–water domain (Figs. 4, 6, 7, S3)**, region-aware, 300 samples each by dense
   Cholesky of $\underline A$ (Gauss orders 4/9):
 
   ```bash
@@ -583,48 +579,46 @@ of this repository.
   python inverse_problem/rerun_old/make_rerun_figures.py ma         --dir runs/rerun_old_<id>/ma         --out out/experiment_a
   ```
 
-- **Mesh figure (Fig. S5)**: `python -c "import sys; sys.path.insert(0,'scripts'); import export_mesh_materialid as m; m.main(mesh='solver/resources/gmsh/ma_domain_fine.vtk', outputs=['ma_mesh_materialid.pdf'])"`.
+- **Mesh figure (Fig. 5)**: `python -c "import sys; sys.path.insert(0,'scripts'); import export_mesh_materialid as m; m.main(mesh='solver/resources/gmsh/ma_domain_fine.vtk', outputs=['ma_mesh_materialid.pdf'])"`.
 
-### 7.4 Section 5.3.1: coastal ERA5 fit (Table 1, Fig. S6)
+### 7.4 Section 5.3: continental ERA5 fit (Fig. 8, Table 1, Fig. 9, Fig. S4)
 
-```bash
-sbatch blanca/rerun_old_alpine.sh mafit      # three starts on one exclusive node, 1 h; fit{0,1,2}/mle_result.json
-python inverse_problem/mle/make_era5_data_figure.py --out era5_skt_realization.pdf     # Fig. S6, from the repository's NetCDF files
-```
-
-All three starts reach the same optimum (log-likelihood −6021.87; 30 s per outer and 0.4 s per inner
-evaluation, 8 ranks).
-
-### 7.5 Section 5.3.2: continental ERA5 fit (Fig. 6, Table 2, Figs. 7–9)
+The fit uses the July means of 1979–2024 at the $25{,}900$ points of the $0.25^\circ$ grid that lie at distance at
+least 4 from $\partial\mathcal D$ (`data/era5_B_m4/`, rows of `data/era5_B` listed in `obs_rows_in_full.txt`),
+with a per-location mean and linear trend removed by 44 REML contrasts (`blanca/prep_detrend.sh`), and the
+mesh `data/era5_B/era5_B_mesh_c8.vtk` ($N = 53{,}753$ DoF, exterior frame of width 4).
 
 ```bash
-source blanca/env.sh                                 # defines WM_RUNS and WM_DATA
-# data (once): download, domain, mesh, regions, contrasts -- Section 5
-sbatch blanca/prep_c8.sh
-# fit: three legs, 24 + 82 + 150 = 256 outer and 2,041 + 6,603 + 5,388 inner evaluations, ~40 node-hours
-#   leg 1 (mle_c8_r1, Gauss orders 4/9) ran with blanca/run_mle_c8.sh (96 threads); on a 64-core node:
-#   sbatch blanca/run_mle_c8_alpine.sh r1  (with INIT pointing at a start, or edit --init_from)
-INIT=$WM_RUNS/mle_c8_r1/history.jsonl sbatch blanca/run_mle_c8_alpine.sh r2                       # orders 4/9
-INIT=$WM_RUNS/mle_c8_r2/history.jsonl NEAR_XI=3 NEAR_ETA=7 sbatch blanca/run_mle_c8_alpine.sh r3  # orders 3/7
-# high-accuracy re-evaluation of the best point (orders 4/9, inner budget 150): Table 2
-sbatch blanca/final_eval_alpine.sh c8 $WM_RUNS/mle_c8_r3/history.jsonl
-# 450 samples at the estimate (dense Cholesky of A, 17 min), then the paper figures rescaled with final_point.json
-sbatch blanca/sample_alpine.sh c8 $WM_RUNS/mle_c8_r3/history.jsonl
-sbatch blanca/figure_samples.sh $WM_RUNS/sample_c8_<id> $WM_RUNS/final_c8_<id>/final_point.json $WM_RUNS/sample_c8_<id>/paper_era5_B_samples_c8 --paper
-sbatch blanca/figure_c8_paper.sh                                          # Fig. 6
-# geography model (9 regions, log-likelihood 541,377.6): legs mle_g9_r0 (Alpine) and mle_g9_r2
-# (blanca/run_mle_g9_u16.sh, 96 threads, orders 3/7, resumed from r0), final evaluation of r2
-sbatch blanca/prep_g9.sh && sbatch blanca/run_mle_g9_alpine.sh r0
-INIT=$WM_RUNS/mle_g9_r0/history.jsonl NEAR_XI=3 NEAR_ETA=7 sbatch blanca/run_mle_g9_alpine.sh r2
-sbatch blanca/final_eval_alpine.sh g9 $WM_RUNS/mle_g9_r2/history.jsonl
+source blanca/env.sh                                  # defines WM_RUNS and WM_DATA
+# data (once): download, domain, mesh, regions -- Section 5; then the detrended contrasts
+sbatch blanca/prep_c8.sh && sbatch blanca/prep_detrend.sh
+# start: the estimate of a preliminary fit with a common nugget (starts/c8_buffer_startA.json), evaluated with
+# region-dependent nuggets; its final_point.json is starts/c8_buffer_previewA_point.json
+S=inverse_problem/era5_large/starts
+sbatch blanca/final_eval_c8_buffer_alpine.sh $S/c8_buffer_startA.json previewA 450
+# fit C: one exclusive 64-core node, BOBYQA radius 0.06, 387 outer / 19,394 inner evaluations, 20 h
+INIT=$S/c8_buffer_previewA_point.json sbatch --ntasks=64 --mem=450G blanca/run_mle_c8_buffer_alpine.sh C
+# re-evaluation of the best point (Gauss orders 4/9, eps 1e-12), validation, 20,000 samples: Table 1
+sbatch blanca/final_eval_c8_buffer_alpine.sh $WM_RUNS/mle_c8_buf_C/history.jsonl endC 20000
+# Fig. 9 (five years with the closest samples) and Fig. S4, from the saved samples
+R=$WM_RUNS/final_c8_buf_endC_<id>
+OUT=$R/maps5/era5_B_samples_c8 FIG_ARGS="--match --no_ratio --n_show 5 --only maps" sbatch --mem=240G blanca/figure_samples_alpine.sh $R
+OUT=$R/sd2/era5_B_samples_c8   FIG_ARGS="--match --no_ratio --only sd"            sbatch --mem=240G blanca/figure_samples_alpine.sh $R
+sbatch blanca/figure_c8_paper.sh                                                  # Fig. 8
 ```
 
-`mle_c8_r0` is an earlier start that is not part of the reported search. The exact environment of each leg
-(`MAXFUN`, `POLISH`, …) is recorded only in the Slurm logs of those jobs.
-The model check with samples used as data is
-`blanca/selfcheck_alpine.sh c8 $WM_RUNS/sample_c8_<id> $WM_RUNS/final_c8_<id>/final_point.json`.
+The re-evaluation gives log-likelihood 1,367,737.5 (search value 1,367,716.3). The figure jobs need about
+25 GB for the 20,000 samples; submit them to a large-memory partition.
 
-### 7.6 Supplement S2: synthetic validation (Fig. S1, Table S1)
+**Finer mesh (robustness check, not in the paper).** `blanca/mesh_c8_alpine.sh` builds the same domain and
+regions at another element size or exterior-frame width (`H`, `H_EXT`, `PAD`, `TAG`), and `MESH_FILE` makes
+`run_mle_c8_buffer_alpine.sh` and `final_eval_c8_buffer_alpine.sh` use it. A full refit on
+`era5_B_mesh_c8_fine_pad8.vtk` ($107{,}835$ DoF, frame of width 8; runs `mle_c8_buf_fine_pad8b`,
+`final_c8_buf_finep8_36728966`) changes the smoothness by at most 0.03 and gives the same five years in Fig. 9
+with correlations 0.83 to 0.87. On this mesh the TLR Cholesky factorization of $\underline A$ can fail at the
+tolerance $10^{-10}$; the server then refactors at $10^{-12}$ and $10^{-14}$.
+
+### 7.5 Supplement S2: synthetic validation (Fig. S1, Table S1)
 
 `blanca/rerun_old_alpine.sh sampling` also writes the 249 locations (`rerun_setup.py nested`), draws 480
 replicates at the true parameters (dense Cholesky, seed 20261020), and runs three fits from different starts
@@ -655,7 +649,11 @@ In short:
   `mpi_ma_test.prm` and others (mesh paths on the authors' machines; the job scripts substitute them with
   `sed`); `notebooks/*.ipynb` and `solver/run_*.sh`; `points_meta.json` of the saved re-runs (absolute mesh
   path).
-- **Not scripted**: the download of the ETOPO1 extract; the exact command lines of `era5_domain.py` (only
+- **Reproduction notebooks**: [`reproduce/`](reproduce/) still follows the November 2026 numbering (coastal fit as
+  Table 1, the continental fit of `runs/final_c8_36271015` as Table 2) and has not been updated to the submitted
+  version; use the commands of Section 7.
+- **Not scripted**: the subset `data/era5_B_m4` of the observations at distance at least 4 from the boundary of
+  $\mathcal D$ (made interactively; its rows are listed in `obs_rows_in_full.txt`); the download of the ETOPO1 extract; the exact command lines of `era5_domain.py` (only
   their parameters survive, in `*_info.json`); the build of `libfakeintel.so` (one line, Section 3.2).
 
 ## 9. Further documentation

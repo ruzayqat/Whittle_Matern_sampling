@@ -111,6 +111,7 @@ def main():
     ap.add_argument("--match", action="store_true",
                     help="maps: for every year take the sample with the largest pattern correlation and show the "
                          "four years with the closest samples (default: years at SD quantiles, first four samples)")
+    ap.add_argument("--n_show", type=int, default=4, help="number of years (columns) in the maps figure")
     ap.add_argument("--no_ratio", action="store_true",
                     help="SD figure with two panels (data and model), without the map of their ratio")
     ap.add_argument("--only", default="maps,vario,sd",
@@ -171,7 +172,7 @@ def main():
         x0, x1, y0, y1 = XY[:, 0].min() - 0.15, XY[:, 0].max() + 0.15, XY[:, 1].min() - 0.15, XY[:, 1].max() + 0.15
         if args.paper:  # figure heights for the aspect ratio of the observation rectangle
             asp = (y1 - y0) / (x1 - x0)
-            SZ["maps"] = (SZ["maps"][0], 2 * 1.27 * asp + 0.48)
+            SZ["maps"] = (SZ["maps"][0], 2 * (1.27 * 4 / args.n_show) * asp + 0.48)
             SZ["sd"] = (SZ["sd"][0], (2.45 if args.no_ratio else 1.55) * asp + 0.42)
 
     # 0.25 deg grid of the observations, drawn in the projected coordinates
@@ -221,7 +222,7 @@ def main():
                 if int(best_j[k]) not in shown:
                     pick.append(int(k))
                     shown.append(int(best_j[k]))
-                if len(pick) == 4:
+                if len(pick) == args.n_show:
                     break
             o4 = np.argsort(pick)  # chronological order
             pick, shown = [pick[i] for i in o4], [shown[i] for i in o4]
@@ -236,11 +237,12 @@ def main():
                 f"min {best_c.min():.3f}, max {best_c.max():.3f}", flush=True)
             del C
         else:
-            pick = [int(order[int(round(q * (len(order) - 1)))]) for q in (0.2, 0.4, 0.6, 0.8)]
-            shown = [0, 1, 2, 3]
+            qs = np.linspace(0.2, 0.8, args.n_show)
+            pick = [int(order[int(round(q * (len(order) - 1)))]) for q in qs]
+            shown = list(range(args.n_show))
         vmax = float(np.percentile(np.abs(np.concatenate([A[:, pick].ravel(), Ym[:, shown].ravel()])), 99.5))
         norm = TwoSlopeNorm(vcenter=0.0, vmin=-vmax, vmax=vmax)
-        fig, axs = plt.subplots(2, 4, figsize=SZ["maps"], constrained_layout=True)
+        fig, axs = plt.subplots(2, args.n_show, figsize=SZ["maps"], constrained_layout=True)
         for c, k in enumerate(pick):
             pcm = axs[0, c].pcolormesh(XE, YE, grid(A[:, k]), cmap="RdBu_r", norm=norm, shading="flat", rasterized=True)
             frame(axs[0, c])

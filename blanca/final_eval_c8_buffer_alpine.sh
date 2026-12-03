@@ -16,7 +16,8 @@
 #   sbatch [site flags] blanca/final_eval_c8_buffer_alpine.sh "<history.jsonl> [more histories]" [tag] [N]
 #   CURC Alpine: -A <account> -p amem --qos=mem-normal
 # The best outer record over all given histories is used.
-# Env: OBS_DIR, ASSEMBLY, EPS (1e-12), INNER_MAXFUN (400), NEAR_XI (4), NEAR_ETA (9), TLR_BINARY, SKIP_SAMPLE;
+# Env: OBS_DIR, ASSEMBLY, EPS (1e-12), INNER_MAXFUN (400), NEAR_XI (4), NEAR_ETA (9), TLR_BINARY, SKIP_SAMPLE,
+#      MESH_FILE (another mesh of domain B with the same regions);
 #      POINT_JSON (an existing final_point.json: no re-evaluation, only samples and figures), VALIDATE (1),
 #      FIG_ARGS (default "--match --no_ratio": the statistics use all N samples, the maps show the
 #      four years with the closest of all N samples).
@@ -38,6 +39,8 @@ N=${3:-450}
 W=$WM_RUNS/final_c8_buf_${2:-final}_${SLURM_JOB_ID:-$$}
 mkdir -p $W && cd $W
 wm_prm $R/solver/resources/tests/mle_base_era5_C8.prm s.prm
+# another mesh of the same domain and regions (e.g. a finer one from mesh_c8_alpine.sh)
+[ -n "$MESH_FILE" ] && sed -i "s#set Domain mesh file .*#set Domain mesh file             = $MESH_FILE#" s.prm
 REG="cold_land:1 highplains:2 midlat_land:3 subtrop_land:4 lakes_stl:5 shelf:6 subtrop_sea:7 tropical:8"
 SERVER="--tile=512 --eps_A=$EPS --eps_Q=$EPS --eps_potrf=$EPS --engine=own --assembly=$ASSEMBLY --near=table --local_duffy=1 --near_xi=${NEAR_XI:-4} --near_eta=${NEAR_ETA:-9} --max_order=0.99 --threads=$NCPU --obs_coords=$D/obs_coords.txt --obs_replicates=$D/obs_replicates_detrend.txt"
 if [ -z "$POINT_JSON" ]; then
