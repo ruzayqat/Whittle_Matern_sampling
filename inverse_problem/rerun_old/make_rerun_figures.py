@@ -12,7 +12,7 @@ Points outside the interior domain, where u = 0, are not located by the
 server and are set to 0.
 Usage: make_rerun_figures.py concentric|ma --dir DIR --out PREFIX
        make_rerun_figures.py square --dir RUN --out PREFIX   (RUN/output_results: VTU files of
-       MPISquareTest.GenerateSamples, see blanca/rerun_square_alpine.sh)
+       MPISquareTest.GenerateSamples, see cluster_jobs/rerun_square_alpine.sh)
 """
 import argparse
 import json

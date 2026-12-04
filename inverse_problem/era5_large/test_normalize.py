@@ -13,7 +13,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tlr_mle_driver as T
-# data folder: $WM_DATA, else "data" next to the repository (the layout of blanca/env.sh)
+# data folder: $WM_DATA, else "data" next to the repository (the layout of cluster_jobs/env.sh)
 DATA = os.environ.get("WM_DATA", os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "data")))
 
 mode, prm, work, final, reps = sys.argv[1:6]

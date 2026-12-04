@@ -35,7 +35,7 @@ import os
 import sys
 
 import numpy as np
-# data folder: $WM_DATA, else "data" next to the repository (the layout of blanca/env.sh)
+# data folder: $WM_DATA, else "data" next to the repository (the layout of cluster_jobs/env.sh)
 DATA = os.environ.get("WM_DATA", os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "data")))
 
 R_DEG = 180.0 / np.pi  # sphere radius in "degree" units -> 1 unit = 1 deg of arc

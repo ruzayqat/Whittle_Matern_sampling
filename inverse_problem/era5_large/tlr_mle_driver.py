@@ -610,7 +610,7 @@ def cmd_route(args):
     the later fit; the wall time of each phase and the peak memory of all ranks are measured.  The route
     with the smaller estimated time per outer step of the fit (outer + inner_per_outer x inner) among those
     whose peak memory fits in --mem_gb with a margin is recommended, and its name is written to --write
-    (read by the blanca/ job scripts through the ASSEMBLY variable).
+    (read by the cluster_jobs/ job scripts through the ASSEMBLY variable).
     """
     names, ids = parse_regions(args.regions)
     ref = names.index(args.ref)

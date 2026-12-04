@@ -21,7 +21,7 @@
 #        writes into $ERA5_RAW, default $WM_DATA/era5_raw)
 set -eo pipefail
 WM_REPO=${WM_REPO:-${SLURM_SUBMIT_DIR:-$PWD}}   # submit from the repository root, or export WM_REPO
-source $WM_REPO/blanca/env.sh
+source $WM_REPO/cluster_jobs/env.sh
 OUT=${ERA5_RAW:-$WM_DATA/era5_raw}
 mkdir -p $OUT && cd $OUT
 OSDF=https://osdf-director.osg-htc.org/ncar/rda

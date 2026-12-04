@@ -17,7 +17,7 @@ import json
 import os
 
 import numpy as np
-# data folder: $WM_DATA, else "data" next to the repository (the layout of blanca/env.sh)
+# data folder: $WM_DATA, else "data" next to the repository (the layout of cluster_jobs/env.sh)
 DATA = os.environ.get("WM_DATA", os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "data")))
 
 

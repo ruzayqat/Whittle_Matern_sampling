@@ -1,6 +1,6 @@
-# Python environment of the reproduction notebooks (redrawing figures and tables from saved results).
+# Python environment of the drawing cells of the reproduction notebooks.
 #   mamba env create -f reproduce/environment.yml && conda activate wm-repro
-# Versions in comments are those the notebooks were checked with (CURC pyenv, Python 3.10).
+# Versions in comments are those used for the paper (Python 3.10).
 name: wm-repro
 channels:
   - conda-forge

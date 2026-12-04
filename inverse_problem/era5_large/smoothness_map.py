@@ -25,7 +25,7 @@ import xarray as xr
 from scipy.ndimage import binary_dilation, label, uniform_filter
 
 import era5_domain as E
-# data folder: $WM_DATA, else "data" next to the repository (the layout of blanca/env.sh)
+# data folder: $WM_DATA, else "data" next to the repository (the layout of cluster_jobs/env.sh)
 DATA = os.environ.get("WM_DATA", os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "data")))
 
 RAW = E.RAW

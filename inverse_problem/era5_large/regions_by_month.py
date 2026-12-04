@@ -28,7 +28,7 @@ from scipy.optimize import linear_sum_assignment
 
 import era5_domain as E
 from regions_cluster import MONTHS, kmeans, load_box, masked_smooth, merge_fragments, mode_filter, r2
-# data folder: $WM_DATA, else "data" next to the repository (the layout of blanca/env.sh)
+# data folder: $WM_DATA, else "data" next to the repository (the layout of cluster_jobs/env.sh)
 DATA = os.environ.get("WM_DATA", os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "data")))
 
 

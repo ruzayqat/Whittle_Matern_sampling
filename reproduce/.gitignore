@@ -1,4 +1,3 @@
-# saved results copied from CURC (fetch_results.sh) and regenerated figures
-results/
+# figures drawn by the notebooks
 output/
 .ipynb_checkpoints/
