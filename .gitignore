@@ -1,48 +1,25 @@
 .DS_Store
 build/
+build_*/
 .vscode/
-build_xcode/
-new-model.yaml
-thrust/.DS_Store
-h2opus/.DS_Store
+.cache/
+.claude/
 
 # Python
 __pycache__/
 *.py[cod]
+.venv/
 
 # Jupyter
 .ipynb_checkpoints/
-*.ipynb_checkpoints/
 
-# Generated runtime/postprocessing artifacts
+# Files written by the solver and the tests at run time
 solution_*.vtu
 solution_*.pvtu
 mpi_grid_*.vtu
 mpi_grid_*.pvtu
-grid_ma.vtk
-solver/resources/gshhg/
-solver/resources/latex/mpi_grid_*.vtu
-solver/resources/latex/mpi_grid_*.pvtu
-solver/resources/latex/*.synctex.gz
-solver/resources/latex/*_line.csv
-solver/resources/latex/*_line.png
-solver/resources/latex/*.aux
-solver/resources/latex/*.fdb_latexmk
-solver/resources/latex/*.fls
-solver/resources/latex/*.log
-solver/resources/latex/output_files/
-solver/resources/latex/output_results/
-solver/resources/latex/*_sol_conv.png
-.cache/
-.claude/
-
-# nested-disk MLE runs (inverse_problem/mle/nested_profile_mu.py)
-inverse_problem/mle/work_nested/
-inverse_problem/mle/work_fine/
-
-# Kept locally, not part of the repository: exported figures, an earlier draft of the paper and review
-# notes (docs/), formulation notes (notes/), and the MATLAB code of the authors' first paper (1d_matern/).
-# scripts/export_*.py still write their figures into docs/ (created when missing).
-/docs/
-/notes/
-/1d_matern/
+grid_*.vtk
+geometric_disk.msh
+graded_*.msh
+*.dat
+solver/resources/tests/used_*.prm

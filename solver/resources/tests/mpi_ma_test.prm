@@ -96,7 +96,8 @@ subsection Triangulation settings
   set Boundary mapping degree      = 1
   set Number of global refinements = 0
   set Domain type                  = vtk
-  set Domain mesh file             = /Users/wenyulei/Documents/Collaborators/George-Turkiyyah/Whittle_Matern_sampling/solver/resources/gmsh/ma_domain.vtk
+  # relative to the working directory; the job scripts replace it by an absolute path
+  set Domain mesh file             = solver/resources/gmsh/ma_domain.vtk
   set Nonlocal boundary condition  = false
   set Domain size                  = 1
 end

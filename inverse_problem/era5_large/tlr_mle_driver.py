@@ -74,7 +74,7 @@ class Server:
         env = dict(os.environ)
         env.update(OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OMP_PROC_BIND="false")
         # OpenMPI's shared-memory single-copy (CMA, process_vm_readv) is not
-        # permitted on Blanca ("Read -1, expected ..., errno = 1"): use copy-in/out.
+        # permitted on some clusters ("Read -1, expected ..., errno = 1"): use copy-in/out.
         env.setdefault("OMPI_MCA_btl_vader_single_copy_mechanism", "none")
         # deal.II links GSL's reference CBLAS (libgslcblas), whose cblas_* symbols
         # would shadow MKL's: preload MKL so that every BLAS call is MKL's.
@@ -83,7 +83,7 @@ class Server:
             libs = [os.path.join(mkl, "lib", "intel64", f) for f in
                     ("libmkl_gf_lp64.so", "libmkl_gnu_thread.so", "libmkl_core.so")]
             # libraries that must precede MKL (e.g. the AMD CPU-dispatch fix
-            # libfakeintel.so on Alpine's AMD EPYC nodes)
+            # libfakeintel.so on AMD processors, see the README)
             first = [f for f in os.environ.get("TLR_PRELOAD_FIRST", "").split(":") if f]
             if all(os.path.exists(f) for f in libs):
                 env["LD_PRELOAD"] = ":".join(first + libs + ([env["LD_PRELOAD"]] if env.get("LD_PRELOAD") else []))

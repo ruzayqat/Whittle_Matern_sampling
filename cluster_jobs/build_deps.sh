@@ -8,7 +8,7 @@
 #SBATCH --output=%x_%j.log
 #
 # Build the dependencies of the Whittle-Matern solver into $WM_SW.  Toolchain from
-# environment modules (WM_MODULES in env.sh; the names below are those on CU Boulder CURC):
+# environment modules (WM_MODULES in env.sh; adapt the names to your machine):
 #   gcc/11.2.0, openmpi/4.1.1, mkl/2022.0.2, gsl/2.7, cmake/3.27.7, eigen/3.4.0
 # Built from source tarballs placed in $WM_SW/src (versions as in the paper, README Section 2):
 #   GoogleTest 1.14, Gmsh SDK 4.12.2 (binary), muParser 2.3.4, p4est 2.8.6,
@@ -24,11 +24,11 @@ module list 2>&1 || true
 SW=$WM_SW
 SRC=$SW/src
 NP=${SLURM_CPUS_PER_TASK:-16}
-# compile on node-local disk when it has room, else on scratch
+# compile on node-local disk when it has room, else in $WM_SCRATCH
 if [ "$(df -BG --output=avail /tmp | tail -1 | tr -dc 0-9)" -gt 40 ]; then
   B=/tmp/$USER/wm_build
 else
-  B=/scratch/alpine/$USER/wm_build
+  B=$WM_SCRATCH/wm_build
 fi
 mkdir -p $B
 echo "build dir: $B   cores: $NP   MKLROOT=$MKLROOT"

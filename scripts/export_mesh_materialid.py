@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Export the MA domain mesh material-region figure for the paper.
+"""Figure 5 of the paper: the regions of the land--water mesh of Section 5.2.3.
 
-Generates docs/ma_mesh_materialid.pdf showing the four region types
+Writes ma_mesh_materialid.pdf (by default into reproduce/output/) showing the four region types
 from the Gmsh mesh.  Land regions are coloured green (interior land:
 MaterialID 1, 3; exterior land: MaterialID 5); water regions are
 coloured blue (interior water: MaterialID 2; exterior water: MaterialID 4).
@@ -19,10 +19,7 @@ from matplotlib.patches import Patch
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 VTK_MESH = PROJECT_ROOT / "solver" / "resources" / "gmsh" / "ma_domain.vtk"
 
-OUTPUT_PATHS = [
-    PROJECT_ROOT / "docs" / "ma_mesh_materialid.pdf",
-    PROJECT_ROOT / "docs" / "Matern_sampling_part_2_" / "figures" / "ma_mesh_materialid.pdf",
-]
+OUTPUT_PATHS = [PROJECT_ROOT / "reproduce" / "output" / "ma_mesh_materialid.pdf"]
 
 # 4-region mesh (generate_ma_mesh.py): 1 interior land, 2 interior water, 3 exterior land, 4 exterior water.
 # Interior land: dark green; exterior land: light green; interior water: dark blue; exterior water: light blue.

@@ -11,9 +11,10 @@
 #   WM_SW       dependencies, Python environment and build logs   (default $WM_ROOT/sw)
 #   WM_DATA     ERA5 data, meshes and region labels               (default $WM_ROOT/data)
 #   WM_RUNS     results of fits and sampling runs                 (default $WM_ROOT/runs)
-#   WM_SCRATCH  benchmarks and validation runs                    (default $SCRATCH/whittle_matern_runs,
-#               /scratch/alpine/$USER/whittle_matern_runs if that exists, else $WM_ROOT/scratch)
-#   WM_MODULES  environment modules to load (names as on CU Boulder CURC; set it empty to load none)
+#   WM_SCRATCH  temporary files                                   (default $SCRATCH/whittle_matern_runs,
+#               else $WM_ROOT/scratch)
+#   WM_MODULES  environment modules to load (the names of the cluster used for the paper; adapt them to
+#               your machine, or set it empty to load none)
 WM_MODULES=${WM_MODULES-"gcc/11.2.0 openmpi/4.1.1 mkl/2022.0.2 gsl/2.7 cmake/3.27.7 eigen/3.4.0"}
 if [ -n "$WM_MODULES" ] && command -v module >/dev/null 2>&1; then
   module purge >/dev/null 2>&1
@@ -27,8 +28,6 @@ export WM_RUNS=${WM_RUNS:-$WM_ROOT/runs}
 if [ -z "$WM_SCRATCH" ]; then
   if [ -n "$SCRATCH" ]; then
     WM_SCRATCH=$SCRATCH/whittle_matern_runs
-  elif [ -d "/scratch/alpine/$USER" ]; then
-    WM_SCRATCH=/scratch/alpine/$USER/whittle_matern_runs
   else
     WM_SCRATCH=$WM_ROOT/scratch
   fi

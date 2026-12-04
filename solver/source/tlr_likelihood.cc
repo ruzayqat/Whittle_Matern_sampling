@@ -285,8 +285,8 @@ void
 TLRLikelihood<dim>::set_threads_tlr_phase()
 {
   // Threads of the TLR phases: --threads, else the CPUs of the Slurm
-  // allocation on this node, else the CPUs in the affinity mask.  (On Blanca
-  // omp_get_num_procs() can report the whole node, which oversubscribes MKL.)
+  // allocation on this node, else the CPUs in the affinity mask.  (On some
+  // clusters omp_get_num_procs() can report the whole node, which oversubscribes MKL.)
   static int T = 0;
   if (T == 0)
     {

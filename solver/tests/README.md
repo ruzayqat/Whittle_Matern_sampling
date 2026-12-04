@@ -1,150 +1,60 @@
-# Test Catalogue — Whittle-Matérn Variable-Order Fractional Diffusion
+# Tests of the solver
 
-This document maps every test in the project to its parameter file, runner, and expected output.
+Two Google Test programs are built from this folder:
 
-## Quick Start
+* `tests`: serial unit tests of the assembly, the quadrature rules, the kernel and the hierarchical matrices;
+* `mpi-tests`: MPI tests, including the convergence and sampling experiments of Sections 5.1 and 5.2.1 of the
+  paper.
 
 ```bash
-# Build
-cd solver && mkdir -p build && cd build
-cmake -G Ninja -DCMAKE_BUILD_TYPE=Release .. && ninja
-
-# Run all serial unit tests
-ctest --output-on-failure
-
-# Run all convergence studies (unified Python runner)
-cd ../../
-python3 scripts/run_convergence.py --build-dir solver/build all
-
-# List available test suites
-python3 scripts/run_convergence.py --list
-
-# Run a specific suite
-python3 scripts/run_convergence.py exponential
+cd solver/build
+make -j16 tests mpi-tests
+ctest --output-on-failure                      # unit tests
+mpirun -np 4 ./tests/mpi-tests                 # all MPI tests
+./tests/mpi-tests --gtest_filter="MPISquareTest.*"
 ```
 
----
+The parameter files are in [`../resources/tests/`](../resources/tests/). A test reads its parameter file and
+writes the parsed values to `used_<name>.prm` in the same folder.
 
-## Test Categories
+## Experiments of the paper
 
-### 1. Unit Tests (Serial)
+Each experiment is a test case of `mpi-tests`, configured by environment variables. The notebook
+[`../../reproduce/01_sec5_1_convergence.ipynb`](../../reproduce/01_sec5_1_convergence.ipynb) gives the complete
+commands for Fig. 2, and [`../../reproduce/02_sec5_2_sampling.ipynb`](../../reproduce/02_sec5_2_sampling.ipynb)
+those for Figs. 3 and S2.
 
-Binary: `solver/build/tests/tests`
+| Test case | Parameter file | Paper |
+|---|---|---|
+| `MPISquareTest.SolutionSelfConvergence` | `square_pc_075_090.prm` (set by `SOL_PRM`) | Fig. 2, solution convergence |
+| `MPISquareTest.CovarianceSelfConvergenceFree` | `twocircles_a_s24_l128.prm`, `twocircles_b_s24_l128.prm` (set by `PRM_FILE`) | Fig. 2, covariance convergence |
+| `MPISquareTest.GenerateSamples` | `experiment_b_square_sampling.prm` | Section 5.2.1, Figs. 3, S2 |
 
-| Test Class | Source File | What It Tests | Param File |
-|-----------|------------|---------------|------------|
-| `HmatrixInfiniteDomain` | `assembling_test.cc` | BE assembly on disjoint cells | `assembling_test.prm` |
-| `IntegralFractionalLaplacianTester` | `constant_order_test.cc` | Constant fractional power assembly | `integral_fractional_laplacian_test.prm` |
-| `IntegralFractionalLaplacianVariableTester` | `variable_order_test.cc` | Variable fractional power assembly | `variable_order_test.prm` |
-| `VariableKernelBesselTest` | `variable_kernel_test.cc` | Bessel/Gamma kernel numeric stability | `variable_order_test.prm` |
-| (quadrature tests) | `quadrature_test.cc` | Duffy/Laguerre quadrature rules | — |
-| (KD-tree tests) | `kd_tree_test.cc` | H2OPUS KD-tree spatial indexing | `hmatrix_test.prm` |
-| (H-matrix tests) | `hmatrix_test.cc` | H-matrix assembly & compression | `hmatrix_test.prm` |
-| `H2Tester` | `h2_variable_order_test.cc` | H-matrix variable-order solver | `h2_variable_order_test.prm` |
-| `MGToolsTest` | `mg_tools_test.cc` | Barycentric coords & prolongation | — |
+| Variable | Meaning |
+|---|---|
+| `MIN_LEVEL`, `LEVEL` / `MAX_LEVEL` | coarsest and finest refinement level |
+| `N_SAMPLES` | number of Monte Carlo samples |
+| `USE_MG` | 1: multigrid-preconditioned conjugate gradients |
+| `DAT_FILE` | output file of the errors |
+| `SOL_PRM`, `PRM_FILE` | parameter file (name in `resources/tests/`, or a path) |
 
-**Run**: `./tests/tests` or `ctest --output-on-failure`
+The white noise is seeded with $42 + 123456789\,r$ on MPI rank $r$, so the samples depend on the number of
+ranks.
 
----
+## Other tests
 
-### 2. Convergence Studies (MPI)
-
-Binary: `solver/build/tests/mpi-tests`
-
-These tests validate the FEM discretization against known solutions. Each study varies the fractional power $s(x)$ across refinement levels and computes convergence rates.
-
-| Suite | Test Filter | Param File | $s$ Values | Levels | Runner |
-|-------|------------|------------|-----------|--------|--------|
-| **Exponential** | `MPIConvergenceTest.ExponentialFunctionPlotData` | `mpi_exponential_function_test.prm` | 0.3, 0.5, 0.7 | 0–4 | `scripts/run_convergence.py exponential` |
-| **Kappa-zero** | `MPIConvergenceTest.KappaZeroPlotData` | `mpi_kappa_zero_test.prm` | 0.3, 0.5, 0.7 | 0–4 | `scripts/run_convergence.py kappa_zero` |
-| **Weak** | `RandomTest.CheckConstOrderWeakConvergence` | `mpi_weak_conv_s{VALUE}_test.prm` | 0.55, 0.75, 0.9 | 0–4 | `scripts/run_convergence.py weak` |
-| **Square solution** | `MPISquareTest.SolutionSelfConvergence` | `mpi_spde_square_test.prm` | from prm | 2–6† | `scripts/run_convergence.py square_solution` |
-| **MA solution** | `MPIMaTest.SolutionSelfConvergence` | `mpi_ma_test.prm` | from prm | 0–2 | `scripts/run_convergence.py ma_solution` |
-| **MA covariance** | `MPIMaTest.CovarianceSelfConvergence` | `mpi_ma_test.prm` | from prm | 0–2 | `scripts/run_convergence.py ma_covariance` |
-
-> † Square solution uses grouped refinement levels (pairs of consecutive levels) with varying MPI core counts.
-
-#### Environment Variables Used by Convergence Tests
-
-| Variable | Meaning | Used By |
-|----------|---------|---------|
-| `S_VALUE` | Fractional power value (e.g., `0.3`, `0.5`) | Exponential, Kappa-zero, Weak |
-| `LEVEL` | Refinement level index (0-based) | All convergence tests |
-| `MIN_LEVEL` | Starting level for grouped runs | Square solution |
-| `N_SAMPLES` | Monte Carlo sample count | Weak, Square, MA |
-| `DAT_FILE` | Output data file path | Square, MA |
-| `NP_POLICY` | Space-separated MPI core counts per level | Square solution |
-
----
-
-### 3. Sample Generation (MPI)
-
-Binary: `solver/build/tests/mpi-tests`
-
-Generate random field realizations and post-process for visualization.
-
-| Suite | Test Filter | Param File | Env Vars | Runner |
-|-------|------------|------------|----------|--------|
-| **Square samples** | `MPISquareTest.GenerateSamples` | `mpi_spde_square_test.prm` | `LEVEL`, `N_SAMPLES`, `NP` | `scripts/run_convergence.py square_samples` |
-| **MA samples** | `MPIMaTest.GenerateSamples` | `mpi_ma_test.prm` | `LEVEL`, `N_SAMPLES`, `NP` | `scripts/run_convergence.py ma_samples` |
-| **Concentric samples** | `MPIConcentricTest.GenerateSamples` | `mpi_concentric_test.prm` | `LEVEL`, `N_SAMPLES`, `NP` | notebook / direct `mpirun` |
-
----
-
-### 4. MPI Unit Tests
-
-Binary: `solver/build/tests/mpi-tests`
-
-| Test | Source File | Param File |
-|------|------------|------------|
-| `MPIAssemblingTest` | `mpi_assembling_test.cc` | `mpi_assembling_test.prm` |
-| (Random vector gen) | `mpi_random_vector_test.cc` | `mpi_random_vector_test.prm` |
-| (Covariance) | `mpi_random_test.cc` | `mpi_covariance_test.prm` |
-
----
-
-## Output Files
-
-All convergence data and plots are organized under `solver/resources/`:
-
-```
-solver/resources/
-├── tests/                         ← Parameter files (.prm)
-│   ├── *.prm                      ← Original parameter files
-│   └── used_*.prm                 ← Auto-generated after parsing
-├── latex/
-│   ├── data/                      ← Convergence data (.dat)
-│   │   ├── conv_exponential_s0*.dat
-│   │   ├── conv_kappa_zero_s0*.dat
-│   │   ├── weak_conv_s0*.dat
-│   │   ├── square_sol_conv.dat
-│   │   └── ma_*_conv.dat
-│   ├── plots/                     ← Generated plots (.pdf, .png)
-│   │   ├── conv_exponential_plot.pdf
-│   │   ├── conv_kappa_zero_plot.pdf
-│   │   └── weak_conv_plot.pdf
-│   ├── output_files/              ← VTU/PVTU mesh & solution files
-│   ├── *.tex                      ← LaTeX sources for plots/tables
-│   └── *.py                       ← Python plotting scripts
-└── gmsh/                          ← Mesh generation files
-```
-
----
-
-## Adding a New Test
-
-1. **Add the test source** in `solver/tests/` and update `CMakeLists.txt`
-2. **Add parameter file** in `solver/resources/tests/`
-3. **Register the suite** in `scripts/convergence_suites.yaml` (if it's a convergence/sampling study)
-4. **Run**: `python3 scripts/run_convergence.py --list` to verify it's discoverable
-
----
-
-## Legacy Bash Scripts
-
-The original bash scripts in `solver/resources/latex/` are preserved for backward compatibility but are superseded by the unified Python runner `scripts/run_convergence.py`. The Python runner provides:
-
-- `--dry-run` to preview commands without executing
-- `--list` to show all registered suites
-- Consistent error handling and progress reporting
-- `--build-dir` to specify build location
+| Program | Test | Source | Parameter file |
+|---|---|---|---|
+| `tests` | assembly on disjoint cells | `assembling_test.cc` | `assembling_test.prm`, `preconditioner.prm` |
+| `tests` | constant fractional power | `constant_order_test.cc` | `integral_fractional_laplacian_test.prm` |
+| `tests` | variable fractional power | `variable_order_test.cc` | `variable_order_test.prm` |
+| `tests` | Bessel and Gamma functions of the kernel | `variable_kernel_test.cc` | `variable_order_test.prm` |
+| `tests` | Duffy quadrature | `quadrature_test.cc` | — |
+| `tests` | KD tree and $\mathcal H$ matrix | `kd_tree_test.cc`, `hmatrix_test.cc` | `hmatrix_test.prm` |
+| `tests` | $\mathcal H^2$ variable-order operator | `h2_variable_order_test.cc` | `h2_variable_order_test.prm` |
+| `tests` | multigrid transfer | `mg_tools_test.cc` | — |
+| `mpi-tests` | finite element convergence for known solutions | `mpi_convergence_test.cc` | `mpi_exponential_function_test.prm`, `mpi_kappa_zero*_test.prm` |
+| `mpi-tests` | weak convergence and random fields | `mpi_random_test.cc` | `mpi_weak_conv_s*_test.prm`, `mpi_random_*.prm`, `mpi_covariance_test.prm` |
+| `mpi-tests` | land--water and concentric domains | `mpi_ma_test.cc`, `mpi_concentric_test.cc` | `mpi_ma_test.prm`, `mpi_concentric_test.prm` |
+| `mpi-tests` | distributed assembly | `mpi_assembling_test.cc` | `mpi_assembling_test.prm` |
+| `mpi-tests` | random vectors | `mpi_random_vector_test.cc` | `mpi_random_vector_test.prm` |

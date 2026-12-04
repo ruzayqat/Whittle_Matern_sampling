@@ -1,0 +1,19 @@
+# H2OPUS configuration used for the paper (x86-64 Linux, GCC 11.2, OpenMPI 4.1.1,
+# MKL).  CPU backend with MPI (distributed H2 matrices) and
+# OpenMP (the shared-memory TLR module used by the likelihood code).
+# At run time set OMP_NUM_THREADS=1 for the MPI phases; the TLR phases raise
+# the thread count programmatically on the rank that owns the TLR matrices.
+
+H2OPUS_USE_MPI = 1
+CXX = mpicxx
+
+# MKL: one threading layer (GNU OpenMP) and the gfortran LP64 interface, the
+# same libraries Trilinos and deal.II are linked against.
+H2OPUS_USE_MKL = 1
+BLAS_INCDIR = $(MKLROOT)/include
+BLAS_LIBS = -Wl,-rpath,$(MKLROOT)/lib/intel64 -L$(MKLROOT)/lib/intel64 -lmkl_gf_lp64 -lmkl_gnu_thread -lmkl_core -lgomp
+
+CXXFLAGS = -Wall -fPIC -fopenmp -O3 -march=x86-64-v3 -std=c++14 -pthread -DH2OPUS_PROFILING_ENABLED
+LDFLAGS = -lstdc++ -ldl -lpthread -lm -fopenmp
+
+THRUST_INCDIR = $(THRUST_DIR)

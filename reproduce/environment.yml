@@ -12,7 +12,6 @@ dependencies:
   - xarray>=2023.1     # 2025.6.1  (ERA5 NetCDF files)
   - netcdf4>=1.6       # 1.7.4
   - h5netcdf>=1.1      # 1.8.3
-  - pyyaml             # scripts/run_convergence.py
   - jupyterlab>=4
   - ipykernel
   - pip

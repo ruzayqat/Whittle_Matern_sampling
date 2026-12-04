@@ -47,7 +47,7 @@ def setup(seeds=None, launch="bash", tlr_binary=None, preload="", **env):
     seeds = {**SEEDS, **(seeds or {})}
     e = {"WM_REPO": REPO, "WM_ROOT": WM_ROOT, "WM_RUNS": RUNS, "WM_DATA": DATA, "PAPER_RUNS": PAPER,
          "LAUNCH": launch, "TLR_PRELOAD_FIRST": preload,
-         "TLR_BINARY": tlr_binary or REPO / "solver" / "build_alpine" / "source" / "mpi_main_tlr_mle",
+         "TLR_BINARY": tlr_binary or REPO / "solver" / "build_server" / "source" / "mpi_main_tlr_mle",
          **seeds, **env}
     for k, v in e.items():
         os.environ[k] = str(v)
@@ -178,7 +178,7 @@ TABLES1_DIGITS = [3, 3, 2, 2, 3, 3]
 
 
 def table_synthetic(summary, compare=True):
-    """Table S1 from summary.json of rerun_nested_fixed_alpine.sh (20 data sets, noise level known)."""
+    """Table S1 from summary.json of synthetic_fits.sh (20 data sets, noise level known)."""
     S = json.load(open(summary))
     keys = S["keys"]
     fmt = lambda v, d: f"{v:.{d}f}"

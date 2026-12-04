@@ -21,7 +21,7 @@ R1, R2, R = 0.40, 0.72, 1.0
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("--coords", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "work", "nested_coords.txt"),
-                help="observation locations (x y per line), e.g. obs_coords.txt of a rerun_setup.py nested run")
+                help="observation locations (x y per line), e.g. obs_coords.txt of a sampling_setup.py nested run")
 ap.add_argument("--out", default="nested_domain.pdf", help="output file (PDF or PNG)")
 args = ap.parse_args()
 COORDS, OUT_PDF = args.coords, args.out

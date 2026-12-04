@@ -2,7 +2,7 @@
 # Python environment of the ERA5 preprocessing, the mesh generation and the MLE driver.
 # Creates $PYENV (default $WM_SW/pyenv, see env.sh).  Run it once on a login or compile node:
 #   bash cluster_jobs/setup_pyenv.sh            (from the repository root, or with WM_REPO set)
-# WM_PYTHON_MODULE names the Python module to load (default python/3.10.2, as on CU Boulder CURC);
+# WM_PYTHON_MODULE names the Python module to load (default python/3.10.2);
 # without environment modules, python3 from PATH is used.
 set -eo pipefail
 WM_REPO=${WM_REPO:-$PWD}

@@ -29,7 +29,7 @@ The code
 | [`solver/`](solver/) | C++17 library on deal.II and H2OPUS: finite element assembly of the variable-order operator, $\mathcal H^2$ far field, samplers, and the TLR likelihood server `mpi_main_tlr_mle`. The convergence and sampling experiments of Sections 5.1 and 5.2.1 are test cases of `solver/tests/` (program `mpi-tests`); their parameter files are in `solver/resources/tests/`. |
 | [`h2opus/`](h2opus/), [`thrust/`](thrust/) | Bundled H2OPUS (hierarchical matrices) and Thrust headers. |
 | [`inverse_problem/era5_large/`](inverse_problem/era5_large/) | Likelihood driver `tlr_mle_driver.py`, the ERA5 data pipeline of Section 5.3 (download, domain and observations, mesh, regions, contrasts) and its figures. |
-| [`inverse_problem/rerun_old/`](inverse_problem/rerun_old/) | Set-up and figures of the sampling experiments of Section 5.2 and of the synthetic data of Supplement S2. |
+| [`inverse_problem/sampling/`](inverse_problem/sampling/) | Set-up and figures of the sampling experiments of Section 5.2 and of the synthetic data of Supplement S2. |
 | [`solver/resources/gmsh/`](solver/resources/gmsh/) | The land–water mesh of Section 5.2.3 and its generator `generate_ma_mesh.py`. |
 | [`scripts/export_mesh_materialid.py`](scripts/export_mesh_materialid.py), [`inverse_problem/mle/make_nested_domain_figure.py`](inverse_problem/mle/make_nested_domain_figure.py) | Figures 5 and S1. |
 | [`cluster_jobs/`](cluster_jobs/) | Job scripts that run every computation of the paper, with the environment file `env.sh` and the build scripts ([`cluster_jobs/README.md`](cluster_jobs/README.md)). |
@@ -90,7 +90,7 @@ the repository. Then
 sbatch cluster_jobs/build_deps.sh              # dependencies into $WM_SW (once)
 bash   cluster_jobs/setup_pyenv.sh             # Python environment of the job scripts
 sbatch cluster_jobs/build_solver.sh            # H2OPUS and mpi-tests
-sbatch cluster_jobs/build_solver_alpine.sh     # the likelihood server mpi_main_tlr_mle
+sbatch cluster_jobs/build_server.sh            # the likelihood server mpi_main_tlr_mle
 ```
 
 Add your account and partition to `sbatch`. The `#SBATCH` lines of each script give the cores, memory and time

@@ -1,43 +1,55 @@
 #!/bin/bash -l
 #SBATCH --nodes=1
-#SBATCH --ntasks=32
-#SBATCH --cpus-per-task=3
-#SBATCH --mem=420G
-#SBATCH --time=7-00:00:00
-#SBATCH --job-name=wm_mle8
+#SBATCH --exclusive
+#SBATCH --ntasks=64
+#SBATCH --cpus-per-task=1
+#SBATCH --mem=0
+#SBATCH --time=2-00:00:00
+#SBATCH --job-name=wm_c8buf
 #SBATCH --output=%x_%j.log
 #
-# Nested maximum-likelihood estimation on ERA5 domain B with the data-driven
-# scheme c8: 4 land + 4 water regions from k-means on the 1979-2022 monthly
-# record (regions_cluster.py, relabel_mesh.py); (s, kappa, mu) per region and
-# the relative nugget, 25 parameters (the overall scale is profiled).  Data:
-# July means 1979-2024 with the per-location mean profiled out (45 Helmert
-# contrasts, make_anomaly_data.py).  s_r in [0.51, 0.99] (inside (1/2, 1)):
-# the near-field Duffy rules use the local order of each element pair
-# (--local_duffy=1), which keeps them accurate for orders close to 1; Gauss
-# orders xi 4 / eta 9 (bench_duffy2: log det A within 1.6 of the xi 8 / eta
-# 14 reference at the starting point).
-# TLR likelihood (Section 4, Algorithm 1), own TLR Cholesky, tabulated kernels.
-# Usage: sbatch [--nodelist=...] run_mle_c8.sh <tag>
+# [one exclusive node] Eight-region fit of the model of the paper: July
+# replicates with a per-location mean and linear trend removed (44 REML
+# contrasts), one nugget per region, and only the observations at least 4
+# length units inside the boundary of D ($WM_DATA/era5_B_m4), because the
+# latent field vanishes outside D and its variance decays towards the boundary.
+# The latent field is not normalized.
+#
+# Usage (from the repository root):
+#   INIT=<start.json | history.jsonl> [SHAPE_ONLY=1 START_RHO="..." START_ETA="..."] \
+#     sbatch [site flags] cluster_jobs/run_mle_c8.sh <tag>
+# INIT gives (s, kappa); with SHAPE_ONLY=1 the scale ratios and the relative nuggets start from START_RHO and
+# START_ETA (eight values each), otherwise from INIT as well (continuation of a leg).
+# Env: OBS_DIR, MESH_FILE, ASSEMBLY, EPS (1e-10), MAXFUN (400), RHOBEG (0.06), RHOEND (1e-3), INNER_MAXFUN (150),
+#      INNER_RHOBEG (0.12), INNER_STALL_EVALS (15), INNER_STALL_TOL (10), INNER_MINFUN (46), NEAR_XI (3),
+#      NEAR_ETA (7), TLR_BINARY (solver/build_server).
 set -eo pipefail
 WM_REPO=${WM_REPO:-${SLURM_SUBMIT_DIR:-$PWD}}   # submit from the repository root, or export WM_REPO
 source $WM_REPO/cluster_jobs/env.sh
 source $PYENV/bin/activate
+export TLR_PRELOAD_FIRST=${TLR_PRELOAD_FIRST-$WM_SW/fakeintel/libfakeintel.so}
+NP=${NP:-${SLURM_NTASKS:-64}}
+export SLURM_CPUS_PER_TASK=${SLURM_CPUS_PER_TASK:-1}
+NCPU=$(( ${SLURM_NTASKS:-$NP} * SLURM_CPUS_PER_TASK ))
+export TLR_BINARY=${TLR_BINARY:-$WM_REPO/solver/build_server/source/mpi_main_tlr_mle}
+[ -n "$INIT" ] || { echo "INIT (start point or history of the previous leg) is required"; exit 1; }
 R=$WM_REPO
-D=${DATA_DIR:-$WM_DATA/era5_B}
-TAG=${1:-r0}
-W=$WM_RUNS/mle_c8_$TAG
+D=${OBS_DIR:-$WM_DATA/era5_B_m4}
+ASSEMBLY=${ASSEMBLY:-h2}   # far field of the operator: h2 (H2OPUS, as in the paper)
+EPS=${EPS:-1e-10}   # TLR tolerances (A, Q, factorizations)
+W=$WM_RUNS/mle_c8_buf_${1:-a}
 mkdir -p $W && cd $W
-NP=${NP:-32}
 wm_prm $R/solver/resources/tests/mle_base_era5_C8.prm c8.prm
+# MESH_FILE: another mesh of the same domain and regions
+[ -n "$MESH_FILE" ] && sed -i "s#set Domain mesh file .*#set Domain mesh file             = $MESH_FILE#" c8.prm
 REG="cold_land:1 highplains:2 midlat_land:3 subtrop_land:4 lakes_stl:5 shelf:6 subtrop_sea:7 tropical:8"
-RHO=$(python -c "import json; m=json.load(open('$D/obs_helmert_meta.json'))['regions']; print(' '.join('%.4f' % m[k]['rho_start'] for k in ['cold_land','highplains','midlat_land','subtrop_land','lakes_stl','shelf','subtrop_sea','tropical']))")
-echo "start rho: $RHO"
-EPS=${EPS:-1e-10}
-SERVER="--tile=512 --eps_A=$EPS --eps_Q=$EPS --eps_potrf=$EPS --engine=own --near=table --local_duffy=1 --near_xi=${NEAR_XI:-4} --near_eta=${NEAR_ETA:-9} --threads=96 --obs_coords=$D/obs_coords.txt --obs_replicates=$D/obs_replicates_helmert.txt"
+START=""
+[ "${SHAPE_ONLY:-0}" == "1" ] && START="--init_shape_only --start_rho $START_RHO --start_eta $START_ETA"
+echo "fit from $INIT ($START) on $(hostname): $NP ranks, $NCPU CPUs, assembly $ASSEMBLY, observations $D, binary $TLR_BINARY"
+SERVER="--tile=512 --eps_A=$EPS --eps_Q=$EPS --eps_potrf=$EPS --engine=own --assembly=$ASSEMBLY --near=table --local_duffy=1 --near_xi=${NEAR_XI:-3} --near_eta=${NEAR_ETA:-7} --max_order=0.99 --threads=$NCPU --obs_coords=$D/obs_coords.txt --obs_replicates=$D/obs_replicates_detrend.txt"
 python -u $R/inverse_problem/era5_large/tlr_mle_driver.py fit --prm c8.prm --work $W --np $NP \
    --regions $REG --ref subtrop_sea --server_args "$SERVER" \
-   --start_s 0.701 0.701 0.701 0.701 0.796 0.796 0.796 0.796 \
-   --start_kappa 0.130 0.130 0.130 0.130 0.246 0.246 0.246 0.246 \
-   --start_rho $RHO --start_eta 0.047 --s_lo ${S_LO:-0.51} --s_hi ${S_HI:-0.99} \
-   --maxfun ${MAXFUN:-420} --rhobeg ${RHOBEG:-0.08} --rhoend ${RHOEND:-1e-3} --inner_maxfun ${INNER_MAXFUN:-90}
+   --init_from ${INIT} $START --nugget region \
+   --s_lo 0.51 --s_hi 0.99 --maxfun ${MAXFUN:-400} --rhobeg ${RHOBEG:-0.06} --rhoend ${RHOEND:-1e-3} \
+   --inner_maxfun ${INNER_MAXFUN:-150} --inner_rhobeg ${INNER_RHOBEG:-0.12} --inner_rhoend 5e-4 --polish_maxfun 0 \
+   --inner_stall_evals ${INNER_STALL_EVALS:-15} --inner_stall_tol ${INNER_STALL_TOL:-10} --inner_minfun ${INNER_MINFUN:-46}
